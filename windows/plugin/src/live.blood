@@ -11,7 +11,10 @@ priv fn energy(bins: [hushward.model.Bin]) -> f32 {
 }
 
 priv fn scale(mut bins: [hushward.model.Bin], by: f32) {
-    for i in 0..bins.len() { bins[i] = hushward.model.Bin { re: bins[i].re * by, im: bins[i].im * by } }
+    for bin in mut bins {
+        bin.re *= by
+        bin.im *= by
+    }
 }
 
 priv fn blend(dry: [hushward.model.Bin], wet: [hushward.model.Bin], level: f32, mut out: [hushward.model.Bin])

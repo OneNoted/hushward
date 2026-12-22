@@ -56,7 +56,8 @@ pub fn Worker.release(move worker: Worker) {
 pub fn Worker.run(move worker: Worker) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, hushward.thread.Threads } {
     let Worker { link, rate, mode } = move worker
     link.with { l =>
-        try { work(l, rate, mode)? } catch { _ => l.state.store(FAILED, .Release) }
+        let finished: Option<()> = try work(l, rate, mode)
+        if finished.is_none() { l.state.store(FAILED, .Release) }
     }
     Shared.release(move link)
 }

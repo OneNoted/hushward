@@ -1,0 +1,12 @@
+namespace hushward.signal
+
+pub fn voice(rate: u32, seconds: f32) -> Vec<f32> {
+    let samples: Vec<f32> = []
+    for i in 0..(rate.to_f32() * seconds).to_u64() {
+        let t = i.to_f64() / rate.to_f64()
+        let sum: f64 = 0.0
+        for k in 1..20u64 { sum += (std.f64.TAU * 140.0 * k.to_f64() * t).sin() / k.to_f64() }
+        samples.push((0.1 * sum * (0.5 + 0.5 * (std.f64.TAU * 3.0 * t).sin())).to_f32())
+    }
+    samples
+}

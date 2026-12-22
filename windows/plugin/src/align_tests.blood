@@ -1,0 +1,33 @@
+namespace hushward.align
+
+test "late audio is dropped so timing never slips" {
+    let latency: u64 = 100
+    let delay: u64 = 20
+    let aligner = Aligner.new(latency, delay)
+    let ring = hushward.ring.Ring.new(4000)
+    assert aligner.start(1000)
+    let made: u64 = 0
+    for position in 1000..3000u64 {
+        let is_stalled = position >= 1500 && position < 1700
+        if !is_stalled && made < position - 1000 {
+            let count = position - 1000 - made
+            assert ring.push(count, { i => (made + i).to_f32() }) == count
+            made += count
+        }
+        let sample = aligner.take(position, ring)
+        if position < 1000 + latency { assert sample.is_none() }
+        if sample is .Some(value) { assert value.to_u64() == position - 1000 - latency + delay }
+        if position > 1705 { assert sample.is_some() }
+    }
+}
+
+test "marked gaps count as missing" {
+    let aligner = Aligner.new(4, 0)
+    let ring = hushward.ring.Ring.new(16)
+    let _ = aligner.start(0)
+    let _ = ring.push(3, { i => if i == 1 { std.f32.NAN } else { 5.0 } })
+    assert aligner.take(4, ring) == .Some(5.0)
+    assert aligner.take(5, ring).is_none()
+    assert aligner.take(6, ring) == .Some(5.0)
+    assert aligner.is_starved(7, ring)
+}

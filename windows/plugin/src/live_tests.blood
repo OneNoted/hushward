@@ -1,0 +1,38 @@
+namespace hushward.live
+
+priv fn agreement(layers: u64, rate: u32, seconds: f32, reference: str) -> f64 needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { hushward.assets.Error, hushward.weights.Error, std.sys.IoError } {
+    let bytes = hushward.assets.load_model()?
+    let expected = std.sys.Fs.read(reference)?
+    let live = Live.load(hushward.weights.Weights.parse(bytes)?, layers, rate)?
+    let hop = live.hop()
+    let input = hushward.signal.voice(rate, seconds)
+    assert expected.len() == (input.len() - hop) * 4
+    let out = Vec.filled(hop, 0.0f32)
+    let power: f64 = 0.0
+    let error: f64 = 0.0
+    for part in 0..input.len() / hop {
+        let _ = live.process(input.view_of()[part * hop..(part + 1) * hop], false, mut out)
+        if part == 0 { continue }
+        for i in 0..hop {
+            let wanted = std.f32.from_bits(std.bytes.load_u32_le(expected, ((part - 1) * hop + i) * 4)).to_f64()
+            power += wanted * wanted
+            error += (out[i].to_f64() - wanted) * (out[i].to_f64() - wanted)
+        }
+    }
+    10.0 * (power / error.max(1e-300)).log10()
+}
+
+@tag("needs-model")
+test "four layers match the Rust reference" {
+    provide { std.sys.Host } { assert agreement(4, 16000, 0.16, "tests/live-16k-4.f32")? > 100.0 }
+}
+
+@tag("needs-model")
+test "eight layers match the Rust reference" {
+    provide { std.sys.Host } { assert agreement(8, 16000, 0.16, "tests/live-16k-8.f32")? > 100.0 }
+}
+
+@tag("needs-model")
+test "full-range treble matches the Rust reference" {
+    provide { std.sys.Host } { assert agreement(4, 48000, 0.12, "tests/live-48k-4.f32")? > 100.0 }
+}

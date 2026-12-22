@@ -89,6 +89,7 @@ priv fn History.back(h: History, steps: u64) -> [f32] {
     h.data.view_of()[slot * h.frame..(slot + 1) * h.frame]
 }
 
+@derive(Copy)
 priv struct Shape { inputs: u64 = WIDTH, outputs: u64 = WIDTH, groups: u64 = 1, taps: u64 = 1, span: u64 = 1 }
 
 priv struct Conv {
@@ -113,6 +114,7 @@ priv fn load_conv(w: hushward.weights.Weights, name: str, shape: Shape) -> Conv 
     Conv { parts: move parts, bias: w.load("$name.bias", outputs)?, taps, span }
 }
 
+@derive(Copy)
 priv struct Reach { dilation: u64 = 1, stride: u64 = 1, offset: u64 = 0 }
 
 priv fn Conv.start(conv: Conv, mut out: [f32]) { fill_rows(mut out, conv.bias) }
@@ -278,6 +280,7 @@ priv fn Mamba.narrow(m: Mamba, x: [f32], rows: u64, mut work: Work) {
     add(mut work.out, x)
 }
 
+@derive(Copy)
 priv enum Order { Up, Down }
 
 priv fn Order.earlier(order: Order, row: u64, back: u64, rows: u64) -> Option<u64> {

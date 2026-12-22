@@ -1,5 +1,6 @@
 namespace hushward.align
 
+@derive(Copy)
 pub struct Aligner {
     priv latency: u64
     priv delay: u64
