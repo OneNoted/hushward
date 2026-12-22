@@ -5,13 +5,8 @@ Package {
     entry: "hushward.plugin",
     ffi: Ffi {
         symbols: ["hushward_*", "hw_*", "GetPluginFactory", "ModuleEntry", "ModuleExit", "InitDll", "ExitDll", "BeginPaint", "BitBlt", "CreateCompatibleDC", "CreateDIBSection", "CreateFontW", "CreateWindowExW", "DefWindowProcW", "DeleteDC", "DeleteObject", "DestroyWindow", "DrawTextW", "EndPaint", "GetClientRect", "GetDpiForSystem", "GetDpiForWindow", "GetModuleHandleExW", "GetModuleHandleW", "GetWindowLongPtrW", "InvalidateRect", "LoadCursorW", "RegisterClassExW", "ReleaseCapture", "SelectObject", "SetBkMode", "SetCapture", "SetTextColor", "SetTimer", "SetWindowLongPtrW", "UnregisterClassW"],
-        linux: Link {
-            libs: ["hushward_engine"],
-            lib_dirs: ["lib"],
-        },
         windows: Link {
-            libs: ["hushward_engine", "user32", "gdi32"],
-            lib_dirs: ["lib"],
+            libs: ["user32", "gdi32"],
         },
     },
 }

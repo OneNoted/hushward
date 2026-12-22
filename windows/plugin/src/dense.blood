@@ -1,0 +1,200 @@
+namespace hushward.dense
+
+pub const PANEL: u64 = 16
+
+pub struct Matrix {
+    priv data: Vec<f32>
+    priv inputs: u64
+    priv panels: u64
+}
+
+pub fn Matrix.new(inputs: u64, outputs: u64, weight: (u64, u64) -> f32) -> Matrix {
+    let panels = (outputs + PANEL - 1) / PANEL
+    let data: Vec<f32> = Vec.with_capacity(panels * inputs * PANEL)
+    for panel in 0..panels {
+        for input in 0..inputs {
+            for output in panel * PANEL..(panel + 1) * PANEL {
+                data.push(if output < outputs { weight(output, input) } else { 0.0 })
+            }
+        }
+    }
+    Matrix { data, inputs, panels }
+}
+
+pub fn Matrix.width(m: Matrix) -> u64 { m.panels * PANEL }
+
+pub fn Matrix.add_product(m: Matrix, x: [f32], stride: u64, rows: u64, mut y: [f32]) {
+    let width = m.width()
+    let size = m.inputs * PANEL
+    for panel in 0..m.panels {
+        let weight = m.data.view_of()[panel * size..(panel + 1) * size]
+        let row: u64 = 0
+        while row < rows {
+            let left = rows - row
+            let from = x[row * stride..]
+            let at = row * width + panel * PANEL
+            if left >= 6 {
+                add_six(weight, from, stride, mut y[at..], width)
+                row += 6
+            } else if left >= 3 {
+                add_three(weight, from, stride, mut y[at..], width)
+                row += 3
+            } else {
+                add_one(weight, from, stride, mut y[at..], width)
+                row += 1
+            }
+        }
+    }
+}
+
+@inline(never)
+priv fn add_six(weight: [f32], x: [f32], stride: u64, mut y: [f32], width: u64) { add_rows(6, weight, x, stride, mut y, width) }
+
+@inline(never)
+priv fn add_three(weight: [f32], x: [f32], stride: u64, mut y: [f32], width: u64) { add_rows(3, weight, x, stride, mut y, width) }
+
+@inline(never)
+priv fn add_one(weight: [f32], x: [f32], stride: u64, mut y: [f32], width: u64) { add_rows(1, weight, x, stride, mut y, width) }
+
+@inline(always)
+priv fn add_rows(count: u64, weight: [f32], x: [f32], stride: u64, mut y: [f32], width: u64) {
+    let inputs = weight.len() / PANEL
+    let rows = [x[0..inputs]; 6]
+    for i in 1..count { rows[i] = x[i * stride..i * stride + inputs] }
+    let low = [std.simd.f32x8.splat(0.0); 6]
+    let high = [std.simd.f32x8.splat(0.0); 6]
+    for k in 0..inputs {
+        let left = std.simd.f32x8.load_slice(weight, k * PANEL)
+        let right = std.simd.f32x8.load_slice(weight, k * PANEL + 8)
+        for i in 0..count {
+            let value = std.simd.f32x8.splat(rows[i][k])
+            low[i] = std.simd.f32x8.fma(value, left, low[i])
+            high[i] = std.simd.f32x8.fma(value, right, high[i])
+        }
+    }
+    for i in 0..count {
+        let at = i * width
+        std.simd.f32x8.store_slice(std.simd.f32x8.load_slice(y, at) + low[i], mut y, at)
+        std.simd.f32x8.store_slice(std.simd.f32x8.load_slice(y, at + 8) + high[i], mut y, at + 8)
+    }
+}
+
+pub struct Scan {
+    pub delta: [f32]
+    pub drive: [f32]
+    pub decay: [f32]
+    pub enter: [f32]
+    pub leave: [f32]
+}
+
+pub fn Scan.advance(scan: Scan, mut state: [f32], mut sum: [f32]) {
+    let width = sum.len()
+    for column in 0..width / LANES {
+        let at = column * LANES
+        let delta = std.simd.f32x8.load_slice(scan.delta, at)
+        let drive = std.simd.f32x8.load_slice(scan.drive, at)
+        let total = std.simd.f32x8.splat(0.0)
+        for n in 0..scan.enter.len() {
+            let slot = n * width + at
+            let kept = decayed(delta * std.simd.f32x8.load_slice(scan.decay, slot))
+            let fed = drive * std.simd.f32x8.splat(scan.enter[n])
+            let next = std.simd.f32x8.fma(kept, std.simd.f32x8.load_slice(state, slot), fed)
+            std.simd.f32x8.store_slice(next, mut state, slot)
+            total = std.simd.f32x8.fma(next, std.simd.f32x8.splat(scan.leave[n]), total)
+        }
+        std.simd.f32x8.store_slice(total, mut sum, at)
+    }
+}
+
+const LANES: u64 = 8
+const LOG2_E: f32 = 1.442_695_04
+const LN_2: f32 = 0.693_147_18
+const LN_2_HIGH: f32 = 0.693_359_4
+const LN_2_LOW: f32 = 2.121_944_4e-4
+const HALF_SQRT_2: f32 = 0.707_106_77
+const ROUND: f32 = 12_582_912.0
+
+@inline(always)
+priv fn to_bits(v: simd<f32, 8>) -> simd<u32, 8> {
+    let x = std.simd.f32x8.to_array(v)
+    std.simd.u32x8.from_array([
+        x[0].to_bits(), x[1].to_bits(), x[2].to_bits(), x[3].to_bits(),
+        x[4].to_bits(), x[5].to_bits(), x[6].to_bits(), x[7].to_bits(),
+    ])
+}
+
+@inline(always)
+priv fn from_bits(v: simd<u32, 8>) -> simd<f32, 8> {
+    let x = std.simd.u32x8.to_array(v)
+    std.simd.f32x8.from_array([
+        std.f32.from_bits(x[0]), std.f32.from_bits(x[1]), std.f32.from_bits(x[2]), std.f32.from_bits(x[3]),
+        std.f32.from_bits(x[4]), std.f32.from_bits(x[5]), std.f32.from_bits(x[6]), std.f32.from_bits(x[7]),
+    ])
+}
+
+@inline(always)
+priv fn polynomial(x: simd<f32, 8>, first: f32, rest: [f32]) -> simd<f32, 8> {
+    let sum = std.simd.f32x8.splat(first)
+    for c in rest { sum = std.simd.f32x8.fma(sum, x, std.simd.f32x8.splat(c)) }
+    sum
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn decayed(v: simd<f32, 8>) -> simd<f32, 8> {
+    let x = std.simd.f32x8.max(v, std.simd.f32x8.splat(-87.0))
+    let shifted = std.simd.f32x8.fma(x, std.simd.f32x8.splat(LOG2_E), std.simd.f32x8.splat(ROUND))
+    let whole = shifted - std.simd.f32x8.splat(ROUND)
+    let part = std.simd.f32x8.fma(whole, std.simd.f32x8.splat(-LN_2), x)
+    let p = polynomial(part, 8.367_1e-3, [4.191_78e-2, 1.666_64e-1, 4.999_9e-1, 1.0, 1.0])
+    from_bits(to_bits(p) + (to_bits(shifted) << std.simd.u32x8.splat(23)))
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn exp(v: simd<f32, 8>) -> simd<f32, 8> {
+    let one = std.simd.f32x8.splat(1.0)
+    let x = std.simd.f32x8.clamp(v, -87.0, 88.0)
+    let shifted = std.simd.f32x8.fma(x, std.simd.f32x8.splat(LOG2_E), std.simd.f32x8.splat(ROUND))
+    let whole = shifted - std.simd.f32x8.splat(ROUND)
+    let coarse = std.simd.f32x8.fma(whole, std.simd.f32x8.splat(-LN_2_HIGH), x)
+    let part = std.simd.f32x8.fma(whole, std.simd.f32x8.splat(LN_2_LOW), coarse)
+    let p = polynomial(part, 1.987_569_1e-4, [1.398_199_9e-3, 8.333_452e-3, 4.166_579_6e-2, 1.666_666_5e-1, 0.5])
+    let mantissa = std.simd.f32x8.fma(p * part, part, part + one)
+    let exponent = to_bits(shifted) - std.simd.u32x8.splat(0x4B40_0000 - 127)
+    mantissa * from_bits(exponent << std.simd.u32x8.splat(23))
+}
+
+@inline(always)
+@overflow(wrap)
+priv fn ln(v: simd<f32, 8>) -> simd<f32, 8> {
+    let bits = to_bits(v)
+    let one = std.simd.f32x8.splat(1.0)
+    let part = from_bits(bits & std.simd.u32x8.splat(0x007F_FFFF) | std.simd.u32x8.splat(0x3F00_0000))
+    let small = part < std.simd.f32x8.splat(HALF_SQRT_2)
+    let power = std.simd.u32x8.to_f32(bits >> std.simd.u32x8.splat(23) & std.simd.u32x8.splat(255)) - std.simd.f32x8.splat(126.0)
+    let e = std.simd.f32x8.select(small, power - one, power)
+    let m = std.simd.f32x8.select(small, part + part - one, part - one)
+    let z = m * m
+    let p = polynomial(m, 7.037_683_6e-2, [
+        -1.151_461e-1, 1.167_699_9e-1, -1.242_014_1e-1, 1.424_932_3e-1,
+        -1.666_805_8e-1, 2.000_071_5e-1, -2.499_999_4e-1, 3.333_333e-1,
+    ])
+    let bend = std.simd.f32x8.fma(p * m, z, std.simd.f32x8.splat(-0.5) * z)
+    let tail = std.simd.f32x8.fma(e, std.simd.f32x8.splat(-LN_2_LOW), bend)
+    std.simd.f32x8.fma(e, std.simd.f32x8.splat(LN_2_HIGH), m + tail)
+}
+
+@inline(always)
+pub fn softplus(v: simd<f32, 8>) -> simd<f32, 8> {
+    let one = std.simd.f32x8.splat(1.0)
+    let y = exp(-std.simd.f32x8.abs(v))
+    let u = one + y
+    let small = std.simd.f32x8.select(u == one, y, ln(u) * y / (u - one))
+    std.simd.f32x8.max(v, std.simd.f32x8.splat(0.0)) + small
+}
+
+@inline(always)
+pub fn silu(v: simd<f32, 8>) -> simd<f32, 8> {
+    v / (std.simd.f32x8.splat(1.0) + exp(-v))
+}

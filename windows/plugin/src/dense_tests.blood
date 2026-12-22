@@ -1,0 +1,56 @@
+namespace hushward.dense
+
+priv fn vary(i: u64, scale: f32) -> f32 { ((i * 37 % 101).to_f32() / 50.0 - 1.0) * scale }
+
+test "products match the plain definition" {
+    for (rows, inputs, outputs, stride) in [(1u64, 5u64, 16u64, 5u64), (7, 64, 64, 64), (11, 2, 20, 2), (13, 33, 36, 70)] {
+        let weights = [vary(i, 1.0) for i in 0..inputs * outputs]
+        let matrix = Matrix.new(inputs, outputs, { output, input => weights[output * inputs + input] })
+        let x = [vary(i + 3, 0.7) for i in 0..rows * stride]
+        let y = Vec.filled(rows * matrix.width(), 0.5f32)
+        matrix.add_product(x, stride, rows, mut y)
+        for row in 0..rows {
+            for output in 0..outputs {
+                let sum: f32 = 0.5
+                for input in 0..inputs { sum += x[row * stride + input] * weights[output * inputs + input] }
+                assert (y[row * matrix.width() + output] - sum).abs() < 1e-3
+            }
+        }
+    }
+}
+
+test "scan matches the plain definition" {
+    let width: u64 = 16
+    let states: u64 = 4
+    let delta = [vary(i, 0.4).abs() + 0.001 for i in 0..width]
+    let drive = [vary(i + 5, 0.3) for i in 0..width]
+    let decay = [i.to_f32() * -0.7 - 0.1 for i in 0..width * states]
+    let enter = [vary(i + 9, 1.0) for i in 0..states]
+    let leave = [vary(i + 3, 1.0) for i in 0..states]
+    let before = [vary(i + 1, 2.0) for i in 0..width * states]
+    let state = before.clone()
+    let sum = Vec.filled(width, 0.0f32)
+    Scan { delta, drive, decay, enter, leave }.advance(mut state, mut sum)
+    for column in 0..width {
+        let total: f32 = 0.0
+        for n in 0..states {
+            let at = n * width + column
+            let next = (delta[column] * decay[at]).exp() * before[at] + drive[column] * enter[n]
+            assert (state[at] - next).abs() < 2e-5
+            total += next * leave[n]
+        }
+        assert (sum[column] - total).abs() < 5e-5
+    }
+}
+
+test "curves match std" {
+    for step in 0..6000u64 {
+        let x = (step.to_f32() - 3000.0) * 0.01
+        let lanes = std.simd.f32x8.splat(x)
+        assert (std.simd.f32x8.lane(exp(lanes), 0) / x.exp() - 1.0).abs() < 1e-6
+        let soft = if x > 20.0 { x } else { x.to_f64().exp().log1p().to_f32() }
+        assert (std.simd.f32x8.lane(softplus(lanes), 7) - soft).abs() <= 2e-6 * soft.max(1e-3)
+        let gate = x / (1.0 + (-x).exp())
+        assert (std.simd.f32x8.lane(silu(lanes), 3) - gate).abs() <= 1e-5 * gate.abs().max(1e-3)
+    }
+}
