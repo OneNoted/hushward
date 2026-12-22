@@ -16,6 +16,7 @@ use ringbuf::{
 };
 use std::{
     io::{IsTerminal, Write},
+    panic::{AssertUnwindSafe, catch_unwind},
     sync::{
         Arc,
         atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed},
@@ -273,6 +274,11 @@ impl Session {
     }
 }
 
+fn survive<T>(open: impl FnOnce() -> Result<T>) -> Result<T> {
+    catch_unwind(AssertUnwindSafe(open))
+        .unwrap_or_else(|_| bail!("An audio device went away while it was being opened"))
+}
+
 pub fn run(model: &mut Model, options: &Options) -> Result<()> {
     let stop = Arc::new(AtomicBool::new(false));
     let (flag, worker) = (stop.clone(), thread::current());
@@ -290,7 +296,7 @@ pub fn run(model: &mut Model, options: &Options) -> Result<()> {
     while !stop.load(Relaxed) && left() != Some(Duration::ZERO) {
         let result = match session.take() {
             Some(session) => session.run(model, options, &stop, end),
-            None => match Session::open(options, Some(&route)) {
+            None => match survive(|| Session::open(options, Some(&route))) {
                 Ok(opened) => {
                     session = Some(opened);
                     continue;
@@ -308,4 +314,15 @@ pub fn run(model: &mut Model, options: &Options) -> Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_panic_in_the_audio_library_becomes_an_error() {
+        assert!(survive(|| -> Result<()> { panic!("could not open property store") }).is_err());
+        assert_eq!(survive(|| Ok(7)).unwrap(), 7);
+    }
 }
