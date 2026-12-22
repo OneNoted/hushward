@@ -1,0 +1,91 @@
+namespace hushward.raw;
+
+pub extern service Host {
+    fn unknown(fp: u64, this: u64) -> u32 = "hushward_call_unknown";
+    fn stream(fp: u64, this: u64, buffer: u64, bytes: i32, done: u64) -> i32 = "hushward_call_stream";
+    fn edit(fp: u64, this: u64, id: u32) -> i32 = "hushward_call_edit";
+    fn perform(fp: u64, this: u64, id: u32, value: f64) -> i32 = "hushward_call_perform";
+    fn restart(fp: u64, this: u64, flags: i32) -> i32 = "hushward_call_restart";
+    fn count(fp: u64, this: u64) -> i32 = "hushward_call_count";
+    fn item(fp: u64, this: u64, index: i32) -> u64 = "hushward_call_item";
+    fn point(fp: u64, this: u64, index: i32, offset: u64, value: u64) -> i32 = "hushward_call_point";
+}
+
+pub fn get_u8(at: u64) -> u8 needs { std.Unsafe } { std.ffi.Ptr.from_raw<u8>(at).read() }
+pub fn get_u32(at: u64) -> u32 needs { std.Unsafe } { std.ffi.Ptr.from_raw<u32>(at).read() }
+pub fn get_i32(at: u64) -> i32 needs { std.Unsafe } { std.ffi.Ptr.from_raw<i32>(at).read() }
+pub fn get_u64(at: u64) -> u64 needs { std.Unsafe } { std.ffi.Ptr.from_raw<u64>(at).read() }
+pub fn get_f32(at: u64) -> f32 needs { std.Unsafe } { std.ffi.Ptr.from_raw<f32>(at).read() }
+pub fn get_f64(at: u64) -> f64 needs { std.Unsafe } { std.ffi.Ptr.from_raw<f64>(at).read() }
+pub fn put_u8(at: u64, value: u8) needs { std.Unsafe } { std.ffi.MutPtr.from_raw<u8>(at).write(value) }
+pub fn put_u16(at: u64, value: u16) needs { std.Unsafe } { std.ffi.MutPtr.from_raw<u16>(at).write(value) }
+pub fn put_u32(at: u64, value: u32) needs { std.Unsafe } { std.ffi.MutPtr.from_raw<u32>(at).write(value) }
+pub fn put_i32(at: u64, value: i32) needs { std.Unsafe } { std.ffi.MutPtr.from_raw<i32>(at).write(value) }
+pub fn put_u64(at: u64, value: u64) needs { std.Unsafe } { std.ffi.MutPtr.from_raw<u64>(at).write(value) }
+pub fn put_f32(at: u64, value: f32) needs { std.Unsafe } { std.ffi.MutPtr.from_raw<f32>(at).write(value) }
+pub fn put_f64(at: u64, value: f64) needs { std.Unsafe } { std.ffi.MutPtr.from_raw<f64>(at).write(value) }
+
+pub fn method(object: u64, index: u64) -> u64 needs { std.Unsafe } {
+    get_u64(get_u64(object) + index * 8)
+}
+
+pub fn put_text(at: u64, size: u64, text: str) needs { std.Unsafe } {
+    for i in 0..size {
+        put_u8(at + i, if i + 1 < size && i < text.len() { text.byte(i) } else { 0u8 })
+    }
+}
+
+pub fn put_wide(at: u64, size: u64, text: str) needs { std.Unsafe } {
+    for i in 0..size {
+        put_u16(at + i * 2, if i + 1 < size && i < text.len() { text.byte(i).to_u16() } else { 0u16 })
+    }
+}
+
+fn big(at: u64) -> u32 needs { std.Unsafe } {
+    let word: u32 = 0
+    for i in 0..4u64 { word = word << 8u32 | get_u8(at + i).to_u32() }
+    word
+}
+
+fn little(at: u64, count: u64) -> u32 needs { std.Unsafe } {
+    let word: u32 = 0
+    for i in 0..count { word = word << 8u32 | get_u8(at + count - 1 - i).to_u32() }
+    word
+}
+
+@derive(Copy, Eq)
+pub struct Id { a: u32, b: u32, c: u32, d: u32 }
+
+pub fn get_id(at: u64) -> Id needs { std.Unsafe } {
+    if std.os.windows() {
+        Id {
+            a: little(at, 4),
+            b: little(at + 4, 2) << 16u32 | little(at + 6, 2),
+            c: big(at + 8),
+            d: big(at + 12),
+        }
+    } else {
+        Id { a: big(at), b: big(at + 4), c: big(at + 8), d: big(at + 12) }
+    }
+}
+
+fn put_big(at: u64, word: u32) needs { std.Unsafe } {
+    for i in 0..4u32 { put_u8(at + i.to_u64(), (word >> (24u32 - i * 8) & 255u32).to_u8()) }
+}
+
+fn put_little(at: u64, count: u32, word: u32) needs { std.Unsafe } {
+    for i in 0..count { put_u8(at + i.to_u64(), (word >> (i * 8) & 255u32).to_u8()) }
+}
+
+pub fn put_id(at: u64, id: Id) needs { std.Unsafe } {
+    if std.os.windows() {
+        put_little(at, 4, id.a)
+        put_little(at + 4, 2, id.b >> 16u32)
+        put_little(at + 6, 2, id.b & 65535u32)
+    } else {
+        put_big(at, id.a)
+        put_big(at + 4, id.b)
+    }
+    put_big(at + 8, id.c)
+    put_big(at + 12, id.d)
+}

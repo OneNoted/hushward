@@ -1,0 +1,17 @@
+Package {
+    name: "hushward",
+    version: "0.1.0",
+    src: "src",
+    entry: "hushward.plugin",
+    ffi: Ffi {
+        symbols: ["hushward_*", "hw_*", "GetPluginFactory", "ModuleEntry", "ModuleExit", "InitDll", "ExitDll"],
+        linux: Link {
+            libs: ["hushward_engine"],
+            lib_dirs: ["lib"],
+        },
+        windows: Link {
+            libs: ["hushward_engine", "user32", "gdi32"],
+            lib_dirs: ["lib"],
+        },
+    },
+}

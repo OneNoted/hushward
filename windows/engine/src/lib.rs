@@ -1,6 +1,7 @@
 #![allow(clippy::missing_safety_doc)]
 
 mod align;
+mod host;
 mod worker;
 
 use align::Aligner;

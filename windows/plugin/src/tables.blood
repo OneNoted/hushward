@@ -1,0 +1,343 @@
+namespace hushward.tables;
+
+pub extern service Symbols {
+    @c_symbol("hw_factory_query") fn factory_query() -> std.ffi.CFn<fn(u64) -> u64>;
+    @c_symbol("hw_factory_retain") fn factory_retain() -> std.ffi.CFn<fn(u64) -> u64>;
+    @c_symbol("hw_factory_release") fn factory_release() -> std.ffi.CFn<fn(u64) -> u64>;
+    @c_symbol("hw_factory_info") fn factory_info() -> std.ffi.CFn<fn(u64) -> u64>;
+    @c_symbol("hw_factory_classes") fn factory_classes() -> std.ffi.CFn<fn(u64) -> u64>;
+    @c_symbol("hw_factory_class_info") fn factory_class_info() -> std.ffi.CFn<fn(u64) -> u64>;
+    @c_symbol("hw_factory_create") fn factory_create() -> std.ffi.CFn<fn(u64) -> u64>;
+    @c_symbol("hw_factory_class_info2") fn factory_class_info2() -> std.ffi.CFn<fn(u64) -> u64>;
+    @c_symbol("hw_component_query") fn component_query() -> std.ffi.CFn<fn(u64) -> u64>;
+    @c_symbol("hw_component_retain") fn component_retain() -> std.ffi.CFn<fn(u64) -> u64>;
+    @c_symbol("hw_component_release") fn component_release() -> std.ffi.CFn<fn(u64) -> u64>;
+    @c_symbol("hw_component_initialize") fn component_initialize() -> std.ffi.CFn<fn(u64) -> u64>;
+    @c_symbol("hw_component_terminate") fn component_terminate() -> std.ffi.CFn<fn(u64) -> u64>;
+    @c_symbol("hw_component_controller_id") fn component_controller_id() -> std.ffi.CFn<fn(u64) -> u64>;
+    @c_symbol("hw_component_io_mode") fn component_io_mode() -> std.ffi.CFn<fn(u64) -> u64>;
+    @c_symbol("hw_component_bus_count") fn component_bus_count() -> std.ffi.CFn<fn(u64) -> u64>;
+    @c_symbol("hw_component_bus_info") fn component_bus_info() -> std.ffi.CFn<fn(u64) -> u64>;
+    @c_symbol("hw_component_routing") fn component_routing() -> std.ffi.CFn<fn(u64) -> u64>;
+    @c_symbol("hw_component_activate_bus") fn component_activate_bus() -> std.ffi.CFn<fn(u64) -> u64>;
+    @c_symbol("hw_component_set_active") fn component_set_active() -> std.ffi.CFn<fn(u64) -> u64>;
+    @c_symbol("hw_component_set_state") fn component_set_state() -> std.ffi.CFn<fn(u64) -> u64>;
+    @c_symbol("hw_component_get_state") fn component_get_state() -> std.ffi.CFn<fn(u64) -> u64>;
+    @c_symbol("hw_processor_query") fn processor_query() -> std.ffi.CFn<fn(u64) -> u64>;
+    @c_symbol("hw_processor_retain") fn processor_retain() -> std.ffi.CFn<fn(u64) -> u64>;
+    @c_symbol("hw_processor_release") fn processor_release() -> std.ffi.CFn<fn(u64) -> u64>;
+    @c_symbol("hw_processor_set_layout") fn processor_set_layout() -> std.ffi.CFn<fn(u64) -> u64>;
+    @c_symbol("hw_processor_get_layout") fn processor_get_layout() -> std.ffi.CFn<fn(u64) -> u64>;
+    @c_symbol("hw_processor_can_process") fn processor_can_process() -> std.ffi.CFn<fn(u64) -> u64>;
+    @c_symbol("hw_processor_latency") fn processor_latency() -> std.ffi.CFn<fn(u64) -> u64>;
+    @c_symbol("hw_processor_setup") fn processor_setup() -> std.ffi.CFn<fn(u64) -> u64>;
+    @c_symbol("hw_processor_set_processing") fn processor_set_processing() -> std.ffi.CFn<fn(u64) -> u64>;
+    @c_symbol("hw_processor_process") fn processor_process() -> std.ffi.CFn<fn(u64) -> u64>;
+    @c_symbol("hw_processor_tail") fn processor_tail() -> std.ffi.CFn<fn(u64) -> u64>;
+    @c_symbol("hw_controller_query") fn controller_query() -> std.ffi.CFn<fn(u64) -> u64>;
+    @c_symbol("hw_controller_retain") fn controller_retain() -> std.ffi.CFn<fn(u64) -> u64>;
+    @c_symbol("hw_controller_release") fn controller_release() -> std.ffi.CFn<fn(u64) -> u64>;
+    @c_symbol("hw_controller_initialize") fn controller_initialize() -> std.ffi.CFn<fn(u64) -> u64>;
+    @c_symbol("hw_controller_terminate") fn controller_terminate() -> std.ffi.CFn<fn(u64) -> u64>;
+    @c_symbol("hw_controller_component_state") fn controller_component_state() -> std.ffi.CFn<fn(u64) -> u64>;
+    @c_symbol("hw_controller_set_state") fn controller_set_state() -> std.ffi.CFn<fn(u64) -> u64>;
+    @c_symbol("hw_controller_get_state") fn controller_get_state() -> std.ffi.CFn<fn(u64) -> u64>;
+    @c_symbol("hw_controller_parameters") fn controller_parameters() -> std.ffi.CFn<fn(u64) -> u64>;
+    @c_symbol("hw_controller_parameter_info") fn controller_parameter_info() -> std.ffi.CFn<fn(u64) -> u64>;
+    @c_symbol("hw_controller_to_text") fn controller_to_text() -> std.ffi.CFn<fn(u64) -> u64>;
+    @c_symbol("hw_controller_from_text") fn controller_from_text() -> std.ffi.CFn<fn(u64) -> u64>;
+    @c_symbol("hw_controller_to_plain") fn controller_to_plain() -> std.ffi.CFn<fn(u64) -> u64>;
+    @c_symbol("hw_controller_from_plain") fn controller_from_plain() -> std.ffi.CFn<fn(u64) -> u64>;
+    @c_symbol("hw_controller_get_value") fn controller_get_value() -> std.ffi.CFn<fn(u64) -> u64>;
+    @c_symbol("hw_controller_set_value") fn controller_set_value() -> std.ffi.CFn<fn(u64) -> u64>;
+    @c_symbol("hw_controller_set_handler") fn controller_set_handler() -> std.ffi.CFn<fn(u64) -> u64>;
+    @c_symbol("hw_controller_view") fn controller_view() -> std.ffi.CFn<fn(u64) -> u64>;
+}
+
+@c_fn("hw_factory_query")
+pub fn factory_query(this: u64, iid: u64, out: u64) -> i32 {
+    provide { std.Unsafe, hushward.raw.Host, hushward.engine.Engine, Symbols } { hushward.plugin.query_factory(iid, out) }
+}
+
+@c_fn("hw_factory_retain")
+pub fn factory_retain(this: u64) -> u32 { 1u32 }
+
+@c_fn("hw_factory_release")
+pub fn factory_release(this: u64) -> u32 { 1u32 }
+
+@c_fn("hw_factory_info")
+pub fn factory_info(this: u64, out: u64) -> i32 {
+    provide { std.Unsafe, hushward.raw.Host, hushward.engine.Engine } { hushward.plugin.factory_info(out) }
+}
+
+@c_fn("hw_factory_classes")
+pub fn factory_classes(this: u64) -> i32 { 1 }
+
+@c_fn("hw_factory_class_info")
+pub fn factory_class_info(this: u64, index: i32, out: u64) -> i32 {
+    provide { std.Unsafe, hushward.raw.Host, hushward.engine.Engine } { hushward.plugin.class_info(index, out, false) }
+}
+
+@c_fn("hw_factory_create")
+pub fn factory_create(this: u64, class: u64, iid: u64, out: u64) -> i32 {
+    provide { std.Unsafe, hushward.raw.Host, hushward.engine.Engine, Symbols } { hushward.plugin.create(class, iid, out) }
+}
+
+@c_fn("hw_factory_class_info2")
+pub fn factory_class_info2(this: u64, index: i32, out: u64) -> i32 {
+    provide { std.Unsafe, hushward.raw.Host, hushward.engine.Engine } { hushward.plugin.class_info(index, out, true) }
+}
+
+@c_fn("hw_component_query")
+pub fn component_query(this: u64, iid: u64, out: u64) -> i32 {
+    provide { std.Unsafe, hushward.raw.Host, hushward.engine.Engine } { hushward.plugin.query(this, iid, out) }
+}
+
+@c_fn("hw_component_retain")
+pub fn component_retain(this: u64) -> u32 {
+    provide { std.Unsafe, hushward.raw.Host, hushward.engine.Engine } { hushward.plugin.retain(this) }
+}
+
+@c_fn("hw_component_release")
+pub fn component_release(this: u64) -> u32 {
+    provide { std.Unsafe, hushward.raw.Host, hushward.engine.Engine } { hushward.plugin.release(this) }
+}
+
+@c_fn("hw_component_initialize")
+pub fn component_initialize(this: u64, context: u64) -> i32 { hushward.plugin.OK }
+
+@c_fn("hw_component_terminate")
+pub fn component_terminate(this: u64) -> i32 {
+    provide { std.Unsafe, hushward.raw.Host, hushward.engine.Engine } { hushward.plugin.terminate(this) }
+}
+
+@c_fn("hw_component_controller_id")
+pub fn component_controller_id(this: u64, out: u64) -> i32 {
+    provide { std.Unsafe, hushward.raw.Host, hushward.engine.Engine } { hushward.plugin.unsupported() }
+}
+
+@c_fn("hw_component_io_mode")
+pub fn component_io_mode(this: u64, mode: i32) -> i32 {
+    provide { std.Unsafe, hushward.raw.Host, hushward.engine.Engine } { hushward.plugin.unsupported() }
+}
+
+@c_fn("hw_component_bus_count")
+pub fn component_bus_count(this: u64, media: i32, direction: i32) -> i32 { if media == 0 { 1 } else { 0 } }
+
+@c_fn("hw_component_bus_info")
+pub fn component_bus_info(this: u64, media: i32, direction: i32, index: i32, out: u64) -> i32 {
+    provide { std.Unsafe, hushward.raw.Host, hushward.engine.Engine } { hushward.plugin.bus_info(this, media, direction, index, out) }
+}
+
+@c_fn("hw_component_routing")
+pub fn component_routing(this: u64, input: u64, output: u64) -> i32 {
+    provide { std.Unsafe, hushward.raw.Host, hushward.engine.Engine } { hushward.plugin.unsupported() }
+}
+
+@c_fn("hw_component_activate_bus")
+pub fn component_activate_bus(this: u64, media: i32, direction: i32, index: i32, state: u8) -> i32 { if media == 0 && index == 0 { hushward.plugin.OK } else { hushward.plugin.invalid() } }
+
+@c_fn("hw_component_set_active")
+pub fn component_set_active(this: u64, state: u8) -> i32 {
+    provide { std.Unsafe, hushward.raw.Host, hushward.engine.Engine } { hushward.plugin.set_active(this, state != 0) }
+}
+
+@c_fn("hw_component_set_state")
+pub fn component_set_state(this: u64, stream: u64) -> i32 {
+    provide { std.Unsafe, hushward.raw.Host, hushward.engine.Engine } { hushward.plugin.load_state(this, stream) }
+}
+
+@c_fn("hw_component_get_state")
+pub fn component_get_state(this: u64, stream: u64) -> i32 {
+    provide { std.Unsafe, hushward.raw.Host, hushward.engine.Engine } { hushward.plugin.save_state(this, stream) }
+}
+
+@c_fn("hw_processor_query")
+pub fn processor_query(this: u64, iid: u64, out: u64) -> i32 {
+    provide { std.Unsafe, hushward.raw.Host, hushward.engine.Engine } { hushward.plugin.query(this - 8, iid, out) }
+}
+
+@c_fn("hw_processor_retain")
+pub fn processor_retain(this: u64) -> u32 {
+    provide { std.Unsafe, hushward.raw.Host, hushward.engine.Engine } { hushward.plugin.retain(this - 8) }
+}
+
+@c_fn("hw_processor_release")
+pub fn processor_release(this: u64) -> u32 {
+    provide { std.Unsafe, hushward.raw.Host, hushward.engine.Engine } { hushward.plugin.release(this - 8) }
+}
+
+@c_fn("hw_processor_set_layout")
+pub fn processor_set_layout(this: u64, inputs: u64, input_count: i32, outputs: u64, output_count: i32) -> i32 {
+    provide { std.Unsafe, hushward.raw.Host, hushward.engine.Engine } { hushward.plugin.set_layout(this - 8, inputs, input_count, outputs, output_count) }
+}
+
+@c_fn("hw_processor_get_layout")
+pub fn processor_get_layout(this: u64, direction: i32, index: i32, out: u64) -> i32 {
+    provide { std.Unsafe, hushward.raw.Host, hushward.engine.Engine } { hushward.plugin.get_layout(this - 8, index, out) }
+}
+
+@c_fn("hw_processor_can_process")
+pub fn processor_can_process(this: u64, size: i32) -> i32 { if size == 0 { hushward.plugin.OK } else { hushward.plugin.FALSE } }
+
+@c_fn("hw_processor_latency")
+pub fn processor_latency(this: u64) -> u32 {
+    provide { std.Unsafe, hushward.raw.Host, hushward.engine.Engine } { hushward.plugin.latency(this - 8) }
+}
+
+@c_fn("hw_processor_setup")
+pub fn processor_setup(this: u64, setup: u64) -> i32 {
+    provide { std.Unsafe, hushward.raw.Host, hushward.engine.Engine } { hushward.plugin.setup(this - 8, setup) }
+}
+
+@c_fn("hw_processor_set_processing")
+pub fn processor_set_processing(this: u64, state: u8) -> i32 { hushward.plugin.OK }
+
+@c_fn("hw_processor_process")
+pub fn processor_process(this: u64, data: u64) -> i32 {
+    provide { std.Unsafe, hushward.raw.Host, hushward.engine.Engine } { hushward.plugin.process(this - 8, data) }
+}
+
+@c_fn("hw_processor_tail")
+pub fn processor_tail(this: u64) -> u32 {
+    provide { std.Unsafe, hushward.raw.Host, hushward.engine.Engine } { hushward.plugin.latency(this - 8) }
+}
+
+@c_fn("hw_controller_query")
+pub fn controller_query(this: u64, iid: u64, out: u64) -> i32 {
+    provide { std.Unsafe, hushward.raw.Host, hushward.engine.Engine } { hushward.plugin.query(this - 16, iid, out) }
+}
+
+@c_fn("hw_controller_retain")
+pub fn controller_retain(this: u64) -> u32 {
+    provide { std.Unsafe, hushward.raw.Host, hushward.engine.Engine } { hushward.plugin.retain(this - 16) }
+}
+
+@c_fn("hw_controller_release")
+pub fn controller_release(this: u64) -> u32 {
+    provide { std.Unsafe, hushward.raw.Host, hushward.engine.Engine } { hushward.plugin.release(this - 16) }
+}
+
+@c_fn("hw_controller_initialize")
+pub fn controller_initialize(this: u64, context: u64) -> i32 { hushward.plugin.OK }
+
+@c_fn("hw_controller_terminate")
+pub fn controller_terminate(this: u64) -> i32 {
+    provide { std.Unsafe, hushward.raw.Host, hushward.engine.Engine } { hushward.plugin.terminate(this - 16) }
+}
+
+@c_fn("hw_controller_component_state")
+pub fn controller_component_state(this: u64, stream: u64) -> i32 {
+    provide { std.Unsafe, hushward.raw.Host, hushward.engine.Engine } { hushward.plugin.load_state(this - 16, stream) }
+}
+
+@c_fn("hw_controller_set_state")
+pub fn controller_set_state(this: u64, stream: u64) -> i32 { hushward.plugin.OK }
+
+@c_fn("hw_controller_get_state")
+pub fn controller_get_state(this: u64, stream: u64) -> i32 { hushward.plugin.OK }
+
+@c_fn("hw_controller_parameters")
+pub fn controller_parameters(this: u64) -> i32 { hushward.plugin.PARAMETERS }
+
+@c_fn("hw_controller_parameter_info")
+pub fn controller_parameter_info(this: u64, index: i32, out: u64) -> i32 {
+    provide { std.Unsafe, hushward.raw.Host, hushward.engine.Engine } { hushward.plugin.parameter_info(index, out) }
+}
+
+@c_fn("hw_controller_to_text")
+pub fn controller_to_text(this: u64, id: u32, value: f64, out: u64) -> i32 {
+    provide { std.Unsafe, hushward.raw.Host, hushward.engine.Engine } { hushward.plugin.value_text(id, value, out) }
+}
+
+@c_fn("hw_controller_from_text")
+pub fn controller_from_text(this: u64, id: u32, text: u64, out: u64) -> i32 {
+    provide { std.Unsafe, hushward.raw.Host, hushward.engine.Engine } { hushward.plugin.value_from_text(id, text, out) }
+}
+
+@c_fn("hw_controller_to_plain")
+pub fn controller_to_plain(this: u64, id: u32, value: f64) -> f64 { if id == hushward.plugin.STRENGTH { value * 100.0 } else { value } }
+
+@c_fn("hw_controller_from_plain")
+pub fn controller_from_plain(this: u64, id: u32, value: f64) -> f64 { if id == hushward.plugin.STRENGTH { value / 100.0 } else { value } }
+
+@c_fn("hw_controller_get_value")
+pub fn controller_get_value(this: u64, id: u32) -> f64 {
+    provide { std.Unsafe, hushward.raw.Host, hushward.engine.Engine } { hushward.plugin.get_value(this - 16, id) }
+}
+
+@c_fn("hw_controller_set_value")
+pub fn controller_set_value(this: u64, id: u32, value: f64) -> i32 {
+    provide { std.Unsafe, hushward.raw.Host, hushward.engine.Engine } { hushward.plugin.set_value(this - 16, id, value) }
+}
+
+@c_fn("hw_controller_set_handler")
+pub fn controller_set_handler(this: u64, handler: u64) -> i32 {
+    provide { std.Unsafe, hushward.raw.Host, hushward.engine.Engine } { hushward.plugin.set_handler(this - 16, handler) }
+}
+
+@c_fn("hw_controller_view")
+pub fn controller_view(this: u64, name: u64) -> u64 { 0u64 }
+
+pub fn fill_factory(at: u64) needs { std.Unsafe, Symbols } {
+    hushward.raw.put_u64(at + 0, Symbols.factory_query().raw())
+    hushward.raw.put_u64(at + 8, Symbols.factory_retain().raw())
+    hushward.raw.put_u64(at + 16, Symbols.factory_release().raw())
+    hushward.raw.put_u64(at + 24, Symbols.factory_info().raw())
+    hushward.raw.put_u64(at + 32, Symbols.factory_classes().raw())
+    hushward.raw.put_u64(at + 40, Symbols.factory_class_info().raw())
+    hushward.raw.put_u64(at + 48, Symbols.factory_create().raw())
+    hushward.raw.put_u64(at + 56, Symbols.factory_class_info2().raw())
+}
+
+pub fn fill_component(at: u64) needs { std.Unsafe, Symbols } {
+    hushward.raw.put_u64(at + 0, Symbols.component_query().raw())
+    hushward.raw.put_u64(at + 8, Symbols.component_retain().raw())
+    hushward.raw.put_u64(at + 16, Symbols.component_release().raw())
+    hushward.raw.put_u64(at + 24, Symbols.component_initialize().raw())
+    hushward.raw.put_u64(at + 32, Symbols.component_terminate().raw())
+    hushward.raw.put_u64(at + 40, Symbols.component_controller_id().raw())
+    hushward.raw.put_u64(at + 48, Symbols.component_io_mode().raw())
+    hushward.raw.put_u64(at + 56, Symbols.component_bus_count().raw())
+    hushward.raw.put_u64(at + 64, Symbols.component_bus_info().raw())
+    hushward.raw.put_u64(at + 72, Symbols.component_routing().raw())
+    hushward.raw.put_u64(at + 80, Symbols.component_activate_bus().raw())
+    hushward.raw.put_u64(at + 88, Symbols.component_set_active().raw())
+    hushward.raw.put_u64(at + 96, Symbols.component_set_state().raw())
+    hushward.raw.put_u64(at + 104, Symbols.component_get_state().raw())
+}
+
+pub fn fill_processor(at: u64) needs { std.Unsafe, Symbols } {
+    hushward.raw.put_u64(at + 0, Symbols.processor_query().raw())
+    hushward.raw.put_u64(at + 8, Symbols.processor_retain().raw())
+    hushward.raw.put_u64(at + 16, Symbols.processor_release().raw())
+    hushward.raw.put_u64(at + 24, Symbols.processor_set_layout().raw())
+    hushward.raw.put_u64(at + 32, Symbols.processor_get_layout().raw())
+    hushward.raw.put_u64(at + 40, Symbols.processor_can_process().raw())
+    hushward.raw.put_u64(at + 48, Symbols.processor_latency().raw())
+    hushward.raw.put_u64(at + 56, Symbols.processor_setup().raw())
+    hushward.raw.put_u64(at + 64, Symbols.processor_set_processing().raw())
+    hushward.raw.put_u64(at + 72, Symbols.processor_process().raw())
+    hushward.raw.put_u64(at + 80, Symbols.processor_tail().raw())
+}
+
+pub fn fill_controller(at: u64) needs { std.Unsafe, Symbols } {
+    hushward.raw.put_u64(at + 0, Symbols.controller_query().raw())
+    hushward.raw.put_u64(at + 8, Symbols.controller_retain().raw())
+    hushward.raw.put_u64(at + 16, Symbols.controller_release().raw())
+    hushward.raw.put_u64(at + 24, Symbols.controller_initialize().raw())
+    hushward.raw.put_u64(at + 32, Symbols.controller_terminate().raw())
+    hushward.raw.put_u64(at + 40, Symbols.controller_component_state().raw())
+    hushward.raw.put_u64(at + 48, Symbols.controller_set_state().raw())
+    hushward.raw.put_u64(at + 56, Symbols.controller_get_state().raw())
+    hushward.raw.put_u64(at + 64, Symbols.controller_parameters().raw())
+    hushward.raw.put_u64(at + 72, Symbols.controller_parameter_info().raw())
+    hushward.raw.put_u64(at + 80, Symbols.controller_to_text().raw())
+    hushward.raw.put_u64(at + 88, Symbols.controller_from_text().raw())
+    hushward.raw.put_u64(at + 96, Symbols.controller_to_plain().raw())
+    hushward.raw.put_u64(at + 104, Symbols.controller_from_plain().raw())
+    hushward.raw.put_u64(at + 112, Symbols.controller_get_value().raw())
+    hushward.raw.put_u64(at + 120, Symbols.controller_set_value().raw())
+    hushward.raw.put_u64(at + 128, Symbols.controller_set_handler().raw())
+    hushward.raw.put_u64(at + 136, Symbols.controller_view().raw())
+}

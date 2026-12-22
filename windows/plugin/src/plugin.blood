@@ -1,0 +1,386 @@
+namespace hushward.plugin;
+
+pub const OK: i32 = 0;
+pub const FALSE: i32 = 1;
+pub const PARAMETERS: i32 = 3;
+pub const STRENGTH: u32 = 0;
+pub const FAST: u32 = 1;
+pub const BYPASS: u32 = 2;
+
+const LATENCY_CHANGED: i32 = 8;
+const VALUES_CHANGED: i32 = 4;
+const STEREO: u64 = 3;
+const MONO: u64 = 524288;
+const MAGIC: u32 = 826431304;
+
+const CLASS: hushward.raw.Id = hushward.raw.Id { a: 0x6D1F0C52, b: 0x8A3B4E77, c: 0x9C25D4E1, d: 0x7B60F3A9 };
+const UNKNOWN: hushward.raw.Id = hushward.raw.Id { a: 0x00000000, b: 0x00000000, c: 0xC0000000, d: 0x00000046 };
+const PLUGIN_BASE: hushward.raw.Id = hushward.raw.Id { a: 0x22888DDB, b: 0x156E45AE, c: 0x8358B348, d: 0x08190625 };
+const FACTORY: hushward.raw.Id = hushward.raw.Id { a: 0x7A4D811C, b: 0x52114A1F, c: 0xAED9D2EE, d: 0x0B43BF9F };
+const FACTORY2: hushward.raw.Id = hushward.raw.Id { a: 0x0007B650, b: 0xF24B4C0B, c: 0xA464EDB9, d: 0xF00B2ABB };
+const COMPONENT: hushward.raw.Id = hushward.raw.Id { a: 0xE831FF31, b: 0xF2D54301, c: 0x928EBBEE, d: 0x25697802 };
+const PROCESSOR: hushward.raw.Id = hushward.raw.Id { a: 0x42043F99, b: 0xB7DA453C, c: 0xA569E79D, d: 0x9AAEC33D };
+const CONTROLLER: hushward.raw.Id = hushward.raw.Id { a: 0xDCD7BBE3, b: 0x7742448D, c: 0xA874AACC, d: 0x979C759E };
+
+const COMPONENT_TABLE: u64 = 0;
+const PROCESSOR_TABLE: u64 = 8;
+const CONTROLLER_TABLE: u64 = 16;
+const REFERENCES: u64 = 24;
+const HANDLER: u64 = 32;
+const ENGINE: u64 = 40;
+const RATE: u64 = 48;
+const BLOCK: u64 = 56;
+const CHANNELS: u64 = 64;
+const VALUES: u64 = 72;
+const SCRATCH: u64 = 96;
+const TABLES: u64 = 160;
+const WORDS: u64 = 96;
+
+pub fn unsupported() -> i32 { if std.os.windows() { -2147467263 } else { 3 } }
+pub fn invalid() -> i32 { if std.os.windows() { -2147024809 } else { 2 } }
+fn no_interface() -> i32 { if std.os.windows() { -2147467262 } else { -1 } }
+
+@export("ModuleEntry")
+pub fn module_entry(handle: u64) -> bool { handle != 0 }
+
+@export("ModuleExit")
+pub fn module_exit() -> bool {
+    provide { hushward.engine.Engine } { hushward.engine.Engine.release() }
+    true
+}
+
+@export("InitDll")
+pub fn init_dll() -> bool { true }
+
+@export("ExitDll")
+pub fn exit_dll() -> bool { module_exit() }
+
+@export("GetPluginFactory")
+pub fn get_factory() -> u64 {
+    provide { std.Unsafe, hushward.engine.Engine, hushward.tables.Symbols } { new_factory() }
+}
+
+fn new_factory() -> u64 needs { std.Unsafe, hushward.engine.Engine, hushward.tables.Symbols } {
+    let factory = hushward.engine.Engine.allocate(16)
+    hushward.tables.fill_factory(factory + 8)
+    hushward.raw.put_u64(factory, factory + 8)
+    factory
+}
+
+pub fn query_factory(iid: u64, out: u64) -> i32 needs { std.Unsafe, hushward.engine.Engine, hushward.tables.Symbols } {
+    let id = hushward.raw.get_id(iid)
+    if id == UNKNOWN || id == FACTORY || id == FACTORY2 {
+        hushward.raw.put_u64(out, new_factory())
+        OK
+    } else {
+        hushward.raw.put_u64(out, 0)
+        no_interface()
+    }
+}
+
+pub fn factory_info(out: u64) -> i32 needs { std.Unsafe } {
+    hushward.raw.put_text(out, 64, "OneNoted")
+    hushward.raw.put_text(out + 64, 256, "https://github.com/OneNoted/hushward")
+    hushward.raw.put_text(out + 320, 128, "")
+    hushward.raw.put_i32(out + 448, 16)
+    OK
+}
+
+pub fn class_info(index: i32, out: u64, extended: bool) -> i32 needs { std.Unsafe } {
+    if index != 0 { return invalid() }
+    hushward.raw.put_id(out, CLASS)
+    hushward.raw.put_i32(out + 16, 2147483647)
+    hushward.raw.put_text(out + 20, 32, "Audio Module Class")
+    hushward.raw.put_text(out + 52, 64, "Hushward")
+    if extended {
+        hushward.raw.put_u32(out + 116, 0)
+        hushward.raw.put_text(out + 120, 128, "Fx|Restoration")
+        hushward.raw.put_text(out + 248, 64, "OneNoted")
+        hushward.raw.put_text(out + 312, 64, "0.1.0")
+        hushward.raw.put_text(out + 376, 64, "VST 3.7.9")
+    }
+    OK
+}
+
+pub fn create(class: u64, iid: u64, out: u64) -> i32 needs { std.Unsafe, hushward.engine.Engine, hushward.tables.Symbols } {
+    hushward.raw.put_u64(out, 0)
+    if hushward.raw.get_id(class) != CLASS { return no_interface() }
+    let plugin = hushward.engine.Engine.allocate(WORDS)
+    let tables = plugin + TABLES
+    hushward.tables.fill_component(tables)
+    hushward.tables.fill_processor(tables + 160)
+    hushward.tables.fill_controller(tables + 320)
+    hushward.raw.put_u64(plugin + COMPONENT_TABLE, tables)
+    hushward.raw.put_u64(plugin + PROCESSOR_TABLE, tables + 160)
+    hushward.raw.put_u64(plugin + CONTROLLER_TABLE, tables + 320)
+    hushward.raw.put_u32(plugin + RATE, 48000)
+    hushward.raw.put_u32(plugin + BLOCK, 512)
+    hushward.raw.put_i32(plugin + CHANNELS, 2)
+    hushward.raw.put_f64(plugin + VALUES, 1.0)
+    retain(plugin)
+    let result = query(plugin, iid, out)
+    release(plugin)
+    result
+}
+
+pub fn query(plugin: u64, iid: u64, out: u64) -> i32 needs { std.Unsafe, hushward.engine.Engine } {
+    let id = hushward.raw.get_id(iid)
+    let offset: Option<u64> = if id == UNKNOWN || id == PLUGIN_BASE || id == COMPONENT {
+        .Some(COMPONENT_TABLE)
+    } else if id == PROCESSOR {
+        .Some(PROCESSOR_TABLE)
+    } else if id == CONTROLLER {
+        .Some(CONTROLLER_TABLE)
+    } else {
+        .None
+    }
+    match offset {
+        .Some(at) => {
+            retain(plugin)
+            hushward.raw.put_u64(out, plugin + at)
+            OK
+        },
+        .None => {
+            hushward.raw.put_u64(out, 0)
+            no_interface()
+        },
+    }
+}
+
+pub fn retain(plugin: u64) -> u32 needs { hushward.engine.Engine } {
+    hushward.engine.Engine.count(plugin + REFERENCES, 1)
+}
+
+pub fn release(plugin: u64) -> u32 needs { std.Unsafe, hushward.engine.Engine } {
+    let left = hushward.engine.Engine.count(plugin + REFERENCES, -1)
+    if left == 0 {
+        close(plugin)
+        hushward.engine.Engine.free(plugin, WORDS)
+    }
+    left
+}
+
+fn close(plugin: u64) needs { std.Unsafe, hushward.engine.Engine } {
+    let engine = hushward.raw.get_u64(plugin + ENGINE)
+    hushward.raw.put_u64(plugin + ENGINE, 0)
+    if engine != 0 { hushward.engine.Engine.close(engine) }
+}
+
+pub fn terminate(plugin: u64) -> i32 needs { std.Unsafe, hushward.raw.Host, hushward.engine.Engine } {
+    close(plugin)
+    set_handler(plugin, 0)
+}
+
+pub fn bus_info(plugin: u64, media: i32, direction: i32, index: i32, out: u64) -> i32 needs { std.Unsafe } {
+    if media != 0 || index != 0 { return invalid() }
+    hushward.raw.put_i32(out, media)
+    hushward.raw.put_i32(out + 4, direction)
+    hushward.raw.put_i32(out + 8, hushward.raw.get_i32(plugin + CHANNELS))
+    hushward.raw.put_wide(out + 12, 128, if direction == 0 { "Input" } else { "Output" })
+    hushward.raw.put_i32(out + 268, 0)
+    hushward.raw.put_u32(out + 272, 1)
+    OK
+}
+
+fn is_fast(plugin: u64) -> u32 needs { std.Unsafe } {
+    if hushward.raw.get_f64(plugin + VALUES + 8) >= 0.5 { 1 } else { 0 }
+}
+
+pub fn set_active(plugin: u64, active: bool) -> i32 needs { std.Unsafe, hushward.engine.Engine } {
+    close(plugin)
+    if active {
+        let engine = hushward.engine.Engine.open(
+            hushward.raw.get_u32(plugin + RATE),
+            hushward.raw.get_u32(plugin + BLOCK),
+            is_fast(plugin),
+        )
+        hushward.raw.put_u64(plugin + ENGINE, engine)
+    }
+    OK
+}
+
+pub fn latency(plugin: u64) -> u32 needs { std.Unsafe, hushward.engine.Engine } {
+    hushward.engine.Engine.latency(
+        hushward.raw.get_u32(plugin + RATE),
+        hushward.raw.get_u32(plugin + BLOCK),
+        is_fast(plugin),
+    )
+}
+
+pub fn setup(plugin: u64, setup: u64) -> i32 needs { std.Unsafe } {
+    if hushward.raw.get_i32(setup + 4) != 0 { return FALSE }
+    let block = hushward.raw.get_i32(setup + 8)
+    let rate = hushward.raw.get_f64(setup + 16)
+    if block <= 0 || !(rate >= 1.0 && rate <= 1000000.0) { return invalid() }
+    hushward.raw.put_u32(plugin + BLOCK, block.to_u32())
+    hushward.raw.put_u32(plugin + RATE, (rate + 0.5).to_u32())
+    OK
+}
+
+fn width(layout: u64) -> i32 { if layout == STEREO { 2 } else if layout == MONO { 1 } else { 0 } }
+
+pub fn set_layout(plugin: u64, inputs: u64, input_count: i32, outputs: u64, output_count: i32) -> i32 needs { std.Unsafe } {
+    if input_count != 1 || output_count != 1 { return FALSE }
+    let input = width(hushward.raw.get_u64(inputs))
+    if input == 0 || input != width(hushward.raw.get_u64(outputs)) { return FALSE }
+    hushward.raw.put_i32(plugin + CHANNELS, input)
+    OK
+}
+
+pub fn get_layout(plugin: u64, index: i32, out: u64) -> i32 needs { std.Unsafe } {
+    if index != 0 { return invalid() }
+    hushward.raw.put_u64(out, if hushward.raw.get_i32(plugin + CHANNELS) == 1 { MONO } else { STEREO })
+    OK
+}
+
+fn read_changes(plugin: u64, changes: u64) needs { std.Unsafe, hushward.raw.Host } {
+    let queues = hushward.raw.Host.count(hushward.raw.method(changes, 3), changes)
+    for index in 0..queues {
+        let queue = hushward.raw.Host.item(hushward.raw.method(changes, 4), changes, index)
+        if queue != 0 {
+            let id = hushward.raw.Host.unknown(hushward.raw.method(queue, 3), queue)
+            let points = hushward.raw.Host.count(hushward.raw.method(queue, 4), queue)
+            let scratch = plugin + SCRATCH
+            if points > 0 && id != FAST && id < PARAMETERS.to_u32() {
+                let got = hushward.raw.Host.point(hushward.raw.method(queue, 5), queue, points - 1, scratch, scratch + 8)
+                if got == OK { store(plugin, id, hushward.raw.get_f64(scratch + 8)) }
+            }
+        }
+    }
+}
+
+fn copy(from: u64, to: u64, frames: u64) needs { std.Unsafe } {
+    if from != to {
+        for i in 0..frames { hushward.raw.put_f32(to + i * 4, hushward.raw.get_f32(from + i * 4)) }
+    }
+}
+
+pub fn process(plugin: u64, data: u64) -> i32 needs { std.Unsafe, hushward.raw.Host, hushward.engine.Engine } {
+    let changes = hushward.raw.get_u64(data + 40)
+    if changes != 0 { read_changes(plugin, changes) }
+    let frames = hushward.raw.get_i32(data + 8)
+    let input_count = hushward.raw.get_i32(data + 12)
+    let output_count = hushward.raw.get_i32(data + 16)
+    if frames <= 0 || input_count < 1 || output_count < 1 { return OK }
+    let input = hushward.raw.get_u64(data + 24)
+    let output = hushward.raw.get_u64(data + 32)
+    let channels = std.num.min(hushward.raw.get_i32(input), hushward.raw.get_i32(output))
+    if channels < 1 { return OK }
+    let sources = hushward.raw.get_u64(input + 16)
+    let targets = hushward.raw.get_u64(output + 16)
+    if sources == 0 || targets == 0 { return OK }
+    for channel in 0..channels.to_u64() {
+        copy(hushward.raw.get_u64(sources + channel * 8), hushward.raw.get_u64(targets + channel * 8), frames.to_u64())
+    }
+    hushward.raw.put_u64(output + 8, 0)
+    let bypass = hushward.raw.get_f64(plugin + VALUES + 16) >= 0.5
+    let strength = if bypass { 0.0 } else { hushward.raw.get_f64(plugin + VALUES) }
+    hushward.engine.Engine.process(
+        hushward.raw.get_u64(plugin + ENGINE),
+        hushward.raw.get_u64(targets),
+        if channels > 1 { hushward.raw.get_u64(targets + 8) } else { 0 },
+        frames.to_u32(),
+        strength.to_f32(),
+        if hushward.raw.get_i32(data) == 2 { 1 } else { 0 },
+    )
+    OK
+}
+
+fn store(plugin: u64, id: u32, value: f64) needs { std.Unsafe } {
+    let clean = if value >= 1.0 { 1.0 } else if value > 0.0 { value } else { 0.0 }
+    hushward.raw.put_f64(plugin + VALUES + id.to_u64() * 8, if id == STRENGTH || clean == 0.0 { clean } else if clean >= 0.5 { 1.0 } else { 0.0 })
+}
+
+pub fn get_value(plugin: u64, id: u32) -> f64 needs { std.Unsafe } {
+    if id < PARAMETERS.to_u32() { hushward.raw.get_f64(plugin + VALUES + id.to_u64() * 8) } else { 0.0 }
+}
+
+pub fn set_value(plugin: u64, id: u32, value: f64) -> i32 needs { std.Unsafe, hushward.raw.Host } {
+    if id >= PARAMETERS.to_u32() { return invalid() }
+    let before = is_fast(plugin)
+    store(plugin, id, value)
+    if before != is_fast(plugin) { restart(plugin, LATENCY_CHANGED) }
+    OK
+}
+
+pub fn restart(plugin: u64, flags: i32) needs { std.Unsafe, hushward.raw.Host } {
+    let handler = hushward.raw.get_u64(plugin + HANDLER)
+    if handler != 0 { let _ = hushward.raw.Host.restart(hushward.raw.method(handler, 6), handler, flags) }
+}
+
+pub fn set_handler(plugin: u64, handler: u64) -> i32 needs { std.Unsafe, hushward.raw.Host } {
+    let old = hushward.raw.get_u64(plugin + HANDLER)
+    if old == handler { return OK }
+    if handler != 0 { let _ = hushward.raw.Host.unknown(hushward.raw.method(handler, 1), handler) }
+    hushward.raw.put_u64(plugin + HANDLER, handler)
+    if old != 0 { let _ = hushward.raw.Host.unknown(hushward.raw.method(old, 2), old) }
+    OK
+}
+
+pub fn save_state(plugin: u64, stream: u64) -> i32 needs { std.Unsafe, hushward.raw.Host } {
+    if stream == 0 { return invalid() }
+    let scratch = plugin + SCRATCH
+    hushward.raw.put_u32(scratch, MAGIC)
+    for id in 0..PARAMETERS.to_u64() {
+        hushward.raw.put_f32(scratch + 4 + id * 4, hushward.raw.get_f64(plugin + VALUES + id * 8).to_f32())
+    }
+    hushward.raw.Host.stream(hushward.raw.method(stream, 4), stream, scratch, 16, scratch + 16)
+}
+
+pub fn load_state(plugin: u64, stream: u64) -> i32 needs { std.Unsafe, hushward.raw.Host } {
+    if stream == 0 { return invalid() }
+    let scratch = plugin + SCRATCH
+    hushward.raw.put_i32(scratch + 16, 0)
+    let result = hushward.raw.Host.stream(hushward.raw.method(stream, 3), stream, scratch, 16, scratch + 16)
+    if result != OK || hushward.raw.get_i32(scratch + 16) != 16 || hushward.raw.get_u32(scratch) != MAGIC { return FALSE }
+    let before = is_fast(plugin)
+    for id in 0..PARAMETERS.to_u32() {
+        store(plugin, id, hushward.raw.get_f32(scratch + 4 + id.to_u64() * 4).to_f64())
+    }
+    restart(plugin, if before != is_fast(plugin) { VALUES_CHANGED | LATENCY_CHANGED } else { VALUES_CHANGED })
+    OK
+}
+
+pub fn parameter_info(index: i32, out: u64) -> i32 needs { std.Unsafe } {
+    if index < 0 || index >= PARAMETERS { return invalid() }
+    let id = index.to_u32()
+    let name = if id == STRENGTH { "Strength" } else if id == FAST { "Low delay" } else { "Bypass" }
+    hushward.raw.put_u32(out, id)
+    hushward.raw.put_wide(out + 4, 128, name)
+    hushward.raw.put_wide(out + 260, 128, name)
+    hushward.raw.put_wide(out + 516, 128, if id == STRENGTH { "%" } else { "" })
+    hushward.raw.put_i32(out + 772, if id == STRENGTH { 0 } else { 1 })
+    hushward.raw.put_f64(out + 776, if id == STRENGTH { 1.0 } else { 0.0 })
+    hushward.raw.put_i32(out + 784, 0)
+    hushward.raw.put_i32(out + 788, if id == STRENGTH { 1 } else if id == BYPASS { 65537 } else { 0 })
+    OK
+}
+
+pub fn value_text(id: u32, value: f64, out: u64) -> i32 needs { std.Unsafe } {
+    if id >= PARAMETERS.to_u32() { return invalid() }
+    if id == STRENGTH {
+        let percent = (value * 100.0 + 0.5).to_u32()
+        hushward.raw.put_wide(out, 128, "$percent")
+    } else {
+        hushward.raw.put_wide(out, 128, if value >= 0.5 { "On" } else { "Off" })
+    }
+    OK
+}
+
+pub fn value_from_text(id: u32, text: u64, out: u64) -> i32 needs { std.Unsafe } {
+    if id >= PARAMETERS.to_u32() { return invalid() }
+    let first = hushward.raw.get_u8(text)
+    let second = hushward.raw.get_u8(text + 2)
+    if id != STRENGTH {
+        hushward.raw.put_f64(out, if second == 110u8 || first == 49u8 { 1.0 } else { 0.0 })
+        return OK
+    }
+    let (total, digits) = loop (at: u64 = 0, total: u32 = 0) {
+        let digit = hushward.raw.get_u8(text + at * 2)
+        if digit < 48u8 || digit > 57u8 || at >= 3 { break (total, at) }
+        continue(at + 1, total * 10 + (digit - 48u8).to_u32())
+    }
+    if digits == 0 { return FALSE }
+    hushward.raw.put_f64(out, std.num.min(total, 100u32).to_f64() / 100.0)
+    OK
+}
