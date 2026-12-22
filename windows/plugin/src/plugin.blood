@@ -43,7 +43,7 @@ pub fn Plugin.new() -> Plugin {
     }
 }
 
-pub fn with<R: ?Discard>(this: std.ffi.MutPtr<hushward.object.Interface>, body: |Plugin| -> R from { body }) -> R needs { std.Unsafe } {
+pub fn with<R: ?Discard>(this: std.ffi.Ptr<hushward.object.Interface>, body: |Plugin| -> R from { body }) -> R needs { std.Unsafe } {
     let shared = hushward.object.share<Plugin>(this.read().state, KEY)
     defer shared.release()
     shared.with(body)
@@ -142,21 +142,20 @@ pub fn Plugin.load(plugin: Plugin, stream: Option<std.ffi.Ptr<hushward.host.Stre
     .Ok
 }
 
-pub fn create() -> Option<std.ffi.MutPtr<hushward.object.Interface>> needs { std.Unsafe, hushward.object.Memory, ComponentSymbols, ProcessorSymbols, ControllerSymbols } {
-    let .Some(state) = hushward.object.publish(Plugin.new()) else { return .None }
-    let .Some(object) = hushward.object.create(state, [component_methods(), processor_methods(), controller_methods()]) else {
-        discard(state)
+pub fn create() -> Option<std.ffi.Ptr<hushward.object.Interface>> needs { std.Unsafe, hushward.object.Memory, ComponentSymbols, ProcessorSymbols, ControllerSymbols } {
+    let shared = Shared.new(Plugin.new())
+    let spare = shared.share()
+    let (.Some(state), .Some(audio)) = (hushward.object.publish(shared), hushward.object.publish(spare)) else { return .None }
+    let .Some(object) = hushward.object.create(state, audio, [component_methods(), processor_methods(), controller_methods()]) else {
+        hushward.object.discard<Plugin>(state)
+        hushward.object.discard<Plugin>(audio)
         return .None
     }
     with(object, |plugin| plugin.object.store(object.raw(), .Release))
     .Some(object)
 }
 
-priv fn discard(state: u64) {
-    if std.hot.try_box_into_inner<Shared<Plugin>>(state) is .Some(shared) { shared.release() }
-}
-
-pub fn query(this: std.ffi.MutPtr<hushward.object.Interface>, id: hushward.vst3.Id, mut out: std.ffi.MutPtr<hushward.object.Interface>) -> hushward.vst3.Outcome needs { std.Unsafe } {
+pub fn query(this: std.ffi.Ptr<hushward.object.Interface>, id: hushward.vst3.Id, mut out: std.ffi.Ptr<hushward.object.Interface>) -> hushward.vst3.Outcome needs { std.Unsafe } {
     let index: Option<u64> = if id == hushward.vst3.UNKNOWN || id == hushward.vst3.PLUGIN_BASE || id == hushward.vst3.COMPONENT {
         .Some(0)
     } else if id == hushward.vst3.PROCESSOR {
@@ -167,23 +166,23 @@ pub fn query(this: std.ffi.MutPtr<hushward.object.Interface>, id: hushward.vst3.
         .None
     }
     let .Some(i) = index else {
-        out = std.ffi.MutPtr.null()
+        out = std.ffi.Ptr.null()
         return .NoInterface
     }
     let object = with(this, |plugin| {
         let _ = plugin.references.fetch_add(1, .Relaxed)
         plugin.object.load(.Acquire)
     })
-    out = std.ffi.MutPtr.from_raw<hushward.object.Interface>(object).add(i)
+    out = std.ffi.Ptr.from_raw<hushward.object.Interface>(object).add(i)
     .Ok
 }
 
-pub fn retain(this: std.ffi.MutPtr<hushward.object.Interface>) -> u32 needs { std.Unsafe } {
+pub fn retain(this: std.ffi.Ptr<hushward.object.Interface>) -> u32 needs { std.Unsafe } {
     with(this, |plugin| plugin.references.fetch_add(1, .Relaxed) + 1)
 }
 
-pub fn release(this: std.ffi.MutPtr<hushward.object.Interface>) -> u32 needs { std.Unsafe, hushward.object.Memory, hushward.host.Host, hushward.engine.Engine } {
-    let state = this.read().state
+pub fn release(this: std.ffi.Ptr<hushward.object.Interface>) -> u32 needs { std.Unsafe, hushward.object.Memory, hushward.host.Host, hushward.engine.Engine } {
+    let interface = this.read()
     let (left, object) = with(this, |plugin| {
         let left = plugin.references.fetch_sub(1, .AcqRel) - 1
         if left == 0 {
@@ -193,13 +192,14 @@ pub fn release(this: std.ffi.MutPtr<hushward.object.Interface>) -> u32 needs { s
         (left, plugin.object.load(.Acquire))
     })
     if left == 0 {
-        discard(state)
-        hushward.object.Memory.free(std.ffi.MutPtr.from_raw(object))
+        hushward.object.discard<Plugin>(interface.audio)
+        hushward.object.discard<Plugin>(interface.state)
+        hushward.object.Memory.free(std.ffi.Ptr.from_raw(object))
     }
     left
 }
 
-pub fn terminate(this: std.ffi.MutPtr<hushward.object.Interface>) -> i32 needs { std.Unsafe, hushward.host.Host, hushward.engine.Engine } {
+pub fn terminate(this: std.ffi.Ptr<hushward.object.Interface>) -> i32 needs { std.Unsafe, hushward.host.Host, hushward.engine.Engine } {
     with(this, |plugin| {
         plugin.stop()
         plugin.set_handler(.None)
