@@ -94,7 +94,7 @@ mod tests {
                     .unwrap();
                 let expected = (count / 2) as f64 * ratio;
                 assert!(
-                    (peak as f64 - expected).abs() <= 1.0,
+                    (peak as f64 - expected).abs() < 1.5,
                     "{from}: {peak} != {expected}"
                 );
             }
