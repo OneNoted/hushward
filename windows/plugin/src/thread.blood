@@ -1,0 +1,60 @@
+namespace hushward.thread
+
+const TIME_CRITICAL: i32 = 15
+const FOREVER: u32 = 0xFFFF_FFFF
+
+pub extern service Threads {
+    @c_symbol("hushward_worker") priv fn entry() -> std.ffi.CFn<fn(u64) -> u64>;
+    @target(os: "linux", os: "macos") priv fn create(mut thread: u64, attributes: u64, entry: std.ffi.CFn<fn(u64) -> u64>, argument: u64) -> i32 = "pthread_create";
+    @target(os: "linux", os: "macos") priv fn join(thread: u64, result: u64) -> i32 = "pthread_join";
+    @target(os: "windows") priv fn create_thread(security: u64, stack: u64, entry: std.ffi.CFn<fn(u64) -> u64>, argument: u64, flags: u32, id: u64) -> u64 = "CreateThread";
+    @target(os: "windows") priv fn wait(thread: u64, milliseconds: u32) -> u32 = "WaitForSingleObject";
+    @target(os: "windows") priv fn close(thread: u64) -> i32 = "CloseHandle";
+    @target(os: "windows") priv fn current() -> u64 = "GetCurrentThread";
+    @target(os: "windows") priv fn set_priority(thread: u64, priority: i32) -> i32 = "SetThreadPriority";
+}
+
+pub linear struct Thread { priv id: u64 }
+
+pub fn start(move worker: hushward.worker.Worker) -> Option<Thread> needs { Threads } {
+    match move std.hot.try_box_new_shared(move worker) {
+        .Err(refused) => {
+            refused.release()
+            .None
+        },
+        .Ok(ticket) => {
+            let id: u64 = 0
+            let started = if std.os.target() is .Windows {
+                id = Threads.create_thread(0, 0, Threads.entry(), ticket, 0, 0)
+                id != 0
+            } else {
+                Threads.create(mut id, 0, Threads.entry(), ticket) == 0
+            }
+            if started { return .Some(Thread { id }) }
+            if std.hot.try_box_into_inner<hushward.worker.Worker>(ticket) is .Some(unused) { unused.release() }
+            .None
+        },
+    }
+}
+
+pub fn Thread.join(move thread: Thread) needs { Threads } {
+    let Thread { id } = move thread
+    if std.os.target() is .Windows {
+        let _ = Threads.wait(id, FOREVER)
+        let _ = Threads.close(id)
+    } else {
+        let _ = Threads.join(id, 0)
+    }
+}
+
+pub fn raise_priority() needs { Threads } {
+    if std.os.target() is .Windows { let _ = Threads.set_priority(Threads.current(), TIME_CRITICAL) }
+}
+
+@c_fn("hushward_worker")
+pub fn enter(ticket: u64) -> u64 {
+    provide { std.sys.Host, Threads } {
+        if std.hot.try_box_into_inner<hushward.worker.Worker>(ticket) is .Some(worker) { worker.run() }
+    }
+    0
+}

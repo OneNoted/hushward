@@ -1,0 +1,62 @@
+namespace hushward.assets
+
+const FILE: str = "realtime.safetensors"
+const SHA256: str = "6eac4e8cc721f99a22cde7eac3c9f8e2826ced5dc8a4234fd1977de1ec0d3ade"
+const URL: str = "https://huggingface.co/nvidia/Real-time_RE-USE/resolve/4c0c186272ca853cd18d832fc5c28777b62f32d1/model.safetensors"
+
+@derive(Eq, Show)
+pub enum Error {
+    NoDataFolder
+    WrongFile { path: str }
+    DownloadFailed
+}
+
+priv fn data_folder() -> str needs { std.sys.Env } fails { Error } {
+    if std.os.target() is .Windows {
+        return std.sys.Env.var_non_empty("LOCALAPPDATA") ?? fail .NoDataFolder
+    }
+    if std.sys.Env.var_non_empty("XDG_DATA_HOME") is .Some(folder) { return folder.clone() }
+    let .Some(home) = std.sys.Env.var_non_empty("HOME") else { fail .NoDataFolder }
+    std.path.join(home, ".local/share")
+}
+
+priv fn read_verified(path: str) -> Vec<u8> needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let bytes = std.sys.Fs.read(path)?
+    let digest = std.bytes.Bytes.new()
+    for byte in std.crypto.sha256(bytes) { digest.push_hex(byte.to_u64(), 2, .Lower) }
+    if digest.view_of() != std.bytes.of_str(SHA256).view_of() { fail .WrongFile { path: path.clone() } }
+    bytes
+}
+
+priv fn curl() -> str needs { std.sys.Env } {
+    if std.os.target() is .Windows && std.sys.Env.var_non_empty("SystemRoot") is .Some(root) {
+        std.path.join(root, "System32\\curl.exe")
+    } else {
+        "curl"
+    }
+}
+
+priv fn download(path: str) needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { Error, std.sys.IoError } {
+    let partial = "$path.${std.sys.Process.pid()}.part"
+    errdefer { let _ = try std.sys.Fs.remove(partial) }
+    let command = std.sys.command(curl())
+    command.stdout = .Null
+    command.stderr = .Null
+    for argument in ["--fail", "--silent", "--location", "--retry", "2", "--proto", "=https", "--connect-timeout", "15", "--max-time", "600", "--output", partial.clone(), URL] {
+        std.sys.arg(mut command, argument)
+    }
+    if !(std.sys.Process.run_status(command)?.status is .Code(0)) { fail .DownloadFailed }
+    let _ = read_verified(partial)?
+    std.sys.Fs.rename(partial, path)?
+}
+
+pub fn load_model() -> Vec<u8> needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { Error, std.sys.IoError } {
+    if std.sys.Env.var_non_empty("HUSHWARD_REALTIME_MODEL") is .Some(chosen) { return read_verified(chosen)? }
+    let folder = std.path.join(data_folder()?, "hushward")
+    let path = std.path.join(folder, FILE)
+    if !std.sys.Fs.exists(path)? {
+        std.sys.Fs.make_dir_all(folder)?
+        download(path)?
+    }
+    read_verified(path)?
+}

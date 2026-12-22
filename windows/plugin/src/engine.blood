@@ -1,12 +1,82 @@
-namespace hushward.engine;
+namespace hushward.engine
 
-pub extern service Engine {
-    fn latency(rate: u32, block: u32, light: u32) -> u32 = "hushward_latency";
-    fn open(rate: u32, block: u32, light: u32) -> u64 = "hushward_open";
-    fn close(engine: u64) = "hushward_close";
-    fn process(engine: u64, left: u64, right: u64, frames: u32, strength: f32, offline: u32) -> u32 = "hushward_process";
-    fn status(engine: u64, out: u64) = "hushward_status";
-    fn allocate(words: u64) -> u64 = "hushward_allocate";
-    fn free(memory: u64, words: u64) = "hushward_free";
-    fn count(counter: u64, by: i32) -> u32 = "hushward_count";
+pub extern service Memory {
+    priv fn calloc(count: u64, size: u64) -> u64 = "calloc";
+    priv fn release(memory: u64) = "free";
+    priv fn add(counter: u64, by: i32) -> u32 = "hushward_count";
+}
+
+pub bundle Engine = { Memory, hushward.thread.Threads, std.sys.Clock.Live }
+
+pub fn Engine.allocate(words: u64) -> u64 needs { Engine } { Memory.calloc(words, 8) }
+
+pub fn Engine.free(memory: u64, words: u64) needs { Engine } { Memory.release(memory) }
+
+pub fn Engine.count(counter: u64, by: i32) -> u32 needs { Engine } { Memory.add(counter, by) }
+
+priv linear struct Desk {
+    stream: hushward.stream.Stream
+    left: Vec<f32>
+    right: Vec<f32>
+}
+
+priv fn Desk.close(move desk: Desk) needs { Engine } {
+    let Desk { stream, .. } = move desk
+    stream.close()
+}
+
+priv fn mode(light: u32) -> hushward.worker.Mode { if light == 0 { .Best } else { .Light } }
+
+pub fn Engine.latency(rate: u32, block: u32, light: u32) -> u32 { hushward.stream.latency(rate, block, mode(light)) }
+
+pub fn Engine.open(rate: u32, block: u32, light: u32) -> u64 needs { Engine } {
+    let size = std.num.max(block, 1).to_u64()
+    let desk = Desk {
+        stream: hushward.stream.Stream.open(rate, block, mode(light)),
+        left: Vec.filled(size, 0.0),
+        right: Vec.filled(size, 0.0),
+    }
+    match move std.hot.try_box_new_shared(move desk) {
+        .Ok(engine) => engine,
+        .Err(refused) => {
+            refused.close()
+            0
+        },
+    }
+}
+
+pub fn Engine.close(engine: u64) needs { Engine } {
+    if std.hot.try_box_into_inner<Desk>(engine) is .Some(desk) { desk.close() }
+}
+
+pub fn Engine.status(engine: u64, out: u64) needs { std.Unsafe, Engine } {
+    if std.hot.try_with_box<Desk, hushward.stream.Status>(engine, { desk => desk.stream.status() }) is .Some(status) {
+        std.ffi.MutPtr.from_raw<hushward.stream.Status>(out).write(status)
+    }
+}
+
+pub fn Engine.process(engine: u64, left: u64, right: u64, frames: u32, strength: f32, offline: u32) -> u32 needs { std.Unsafe, Engine } {
+    if left == 0 || left == right { return 0 }
+    match move std.hot.try_box_take<Desk>(engine) {
+        .None => 0,
+        .Some(desk) => {
+            desk.process(std.ffi.MutPtr.from_raw(left), std.ffi.MutPtr.from_raw(right), frames.to_u64(), strength.clamp(0.0, 1.0), offline != 0)
+            std.hot.box_put(engine, move desk)
+            1
+        },
+    }
+}
+
+priv fn Desk.process(mut desk: Desk, left: std.ffi.MutPtr<f32>, right: std.ffi.MutPtr<f32>, frames: u64, strength: f32, offline: bool) needs { std.Unsafe, Engine } {
+    let done: u64 = 0
+    while done < frames {
+        let count = std.num.min(frames - done, desk.left.len())
+        let paired = if right.is_null() { 0 } else { count }
+        for i in 0..count { desk.left[i] = left.read_at(done + i) }
+        for i in 0..paired { desk.right[i] = right.read_at(done + i) }
+        desk.stream.process(mut desk.left[..count], mut desk.right[..paired], strength, offline)
+        for i in 0..count { left.write_at(done + i, desk.left[i]) }
+        for i in 0..paired { right.write_at(done + i, desk.right[i]) }
+        done += count
+    }
 }
