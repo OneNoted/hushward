@@ -104,8 +104,8 @@ pub fn Panel.draw(panel: Panel, scale: f64) -> hushward.canvas.Canvas {
     canvas
 }
 
-fn label(text: str, x: f64, y: f64, width: f64, size: f64, color: u32) -> Label {
-    Label { text: text.clone(), area: hushward.canvas.Area { x, y, width, height: size * 1.6 }, size, bold: false, color, align: .Left }
+fn label(move text: str, x: f64, y: f64, width: f64, size: f64, color: u32) -> Label {
+    Label { text, area: hushward.canvas.Area { x, y, width, height: size * 1.6 }, size, bold: false, color, align: .Left }
 }
 
 pub fn Panel.labels(panel: Panel) -> Vec<Label> {

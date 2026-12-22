@@ -145,6 +145,14 @@ pub fn Name.write(mut name: Name, text: str) {
     for i in 0..room { name.units[i] = if i + 1 < room && i < text.len() { text.byte(i).to_u16() } else { 0 } }
 }
 
+pub fn matches(text: Option<std.ffi.Ptr<u8>>, expected: str) -> bool needs { std.Unsafe } {
+    let .Some(bytes) = text else { return false }
+    for i in 0..expected.len() {
+        if bytes.read_at(i) != expected.byte(i) { return false }
+    }
+    bytes.read_at(expected.len()) == 0
+}
+
 pub fn read_ascii(text: std.ffi.Ptr<u16>, most: u64) -> str needs { std.Unsafe } {
     let out = ""
     for i in 0..most {

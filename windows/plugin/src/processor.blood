@@ -35,26 +35,27 @@ priv fn channels_in(layout: u64) -> Option<u32> {
 }
 
 @c_fn("hw_processor_query")
-pub fn processor_query(this: std.ffi.MutPtr<hushward.object.Interface>, id: std.ffi.Ptr<hushward.vst3.Id>, mut out: std.ffi.MutPtr<hushward.object.Interface>) -> i32 {
+pub fn processor_query(this: std.ffi.Ptr<hushward.object.Interface>, id: std.ffi.Ptr<hushward.vst3.Id>, mut out: std.ffi.Ptr<hushward.object.Interface>) -> i32 {
     provide { std.Unsafe } { query(this, id.read(), mut out).code() }
 }
 
 @c_fn("hw_processor_retain")
-pub fn processor_retain(this: std.ffi.MutPtr<hushward.object.Interface>) -> u32 {
+pub fn processor_retain(this: std.ffi.Ptr<hushward.object.Interface>) -> u32 {
     provide { std.Unsafe } { retain(this) }
 }
 
 @c_fn("hw_processor_release")
-pub fn processor_release(this: std.ffi.MutPtr<hushward.object.Interface>) -> u32 {
+pub fn processor_release(this: std.ffi.Ptr<hushward.object.Interface>) -> u32 {
     provide { std.Unsafe, hushward.object.Memory, hushward.host.Host, hushward.engine.Engine } { release(this) }
 }
 
 @c_fn("hw_processor_set_layout")
-pub fn processor_set_layout(this: std.ffi.MutPtr<hushward.object.Interface>, inputs: std.ffi.Ptr<u64>, input_count: i32, outputs: std.ffi.Ptr<u64>, output_count: i32) -> i32 {
+pub fn processor_set_layout(this: std.ffi.Ptr<hushward.object.Interface>, inputs: Option<std.ffi.Ptr<u64>>, input_count: i32, outputs: Option<std.ffi.Ptr<u64>>, output_count: i32) -> i32 {
     if input_count != 1 || output_count != 1 { return hushward.vst3.Outcome.False.code() }
+    let (.Some(input), .Some(output)) = (inputs, outputs) else { return hushward.vst3.Outcome.InvalidArgument.code() }
     provide { std.Unsafe } {
-        let layout = inputs.read()
-        if channels_in(layout) is .Some(channels) && layout == outputs.read() {
+        let layout = input.read()
+        if channels_in(layout) is .Some(channels) && layout == output.read() {
             with(this, |plugin| plugin.channels.store(channels, .Relaxed))
             hushward.vst3.Outcome.Ok.code()
         } else {
@@ -64,7 +65,7 @@ pub fn processor_set_layout(this: std.ffi.MutPtr<hushward.object.Interface>, inp
 }
 
 @c_fn("hw_processor_get_layout")
-pub fn processor_get_layout(this: std.ffi.MutPtr<hushward.object.Interface>, direction: i32, index: i32, mut layout: u64) -> i32 {
+pub fn processor_get_layout(this: std.ffi.Ptr<hushward.object.Interface>, direction: i32, index: i32, mut layout: u64) -> i32 {
     if index != 0 { return hushward.vst3.Outcome.InvalidArgument.code() }
     provide { std.Unsafe } {
         let mono = with(this, |plugin| plugin.channels.load(.Relaxed)) == 1
@@ -74,17 +75,17 @@ pub fn processor_get_layout(this: std.ffi.MutPtr<hushward.object.Interface>, dir
 }
 
 @c_fn("hw_processor_can_process")
-pub fn processor_can_process(this: std.ffi.MutPtr<hushward.object.Interface>, sample_size: i32) -> i32 {
+pub fn processor_can_process(this: std.ffi.Ptr<hushward.object.Interface>, sample_size: i32) -> i32 {
     (if sample_size == hushward.vst3.FLOAT32 { hushward.vst3.Outcome.Ok } else { hushward.vst3.Outcome.False }).code()
 }
 
 @c_fn("hw_processor_latency")
-pub fn processor_latency(this: std.ffi.MutPtr<hushward.object.Interface>) -> u32 {
+pub fn processor_latency(this: std.ffi.Ptr<hushward.object.Interface>) -> u32 {
     provide { std.Unsafe, hushward.engine.Engine } { with(this, |plugin| plugin.latency(plugin.is_on(.Light))) }
 }
 
 @c_fn("hw_processor_setup")
-pub fn processor_setup(this: std.ffi.MutPtr<hushward.object.Interface>, request: std.ffi.Ptr<hushward.vst3.ProcessSetup>) -> i32 {
+pub fn processor_setup(this: std.ffi.Ptr<hushward.object.Interface>, request: std.ffi.Ptr<hushward.vst3.ProcessSetup>) -> i32 {
     provide { std.Unsafe } {
         let setup = request.read()
         if setup.sample_size != hushward.vst3.FLOAT32 { return hushward.vst3.Outcome.False.code() }
@@ -98,22 +99,43 @@ pub fn processor_setup(this: std.ffi.MutPtr<hushward.object.Interface>, request:
 }
 
 @c_fn("hw_processor_set_processing")
-pub fn processor_set_processing(this: std.ffi.MutPtr<hushward.object.Interface>, active: u8) -> i32 {
+pub fn processor_set_processing(this: std.ffi.Ptr<hushward.object.Interface>, active: u8) -> i32 {
     hushward.vst3.Outcome.Ok.code()
 }
 
 @c_fn("hw_processor_process")
-pub fn processor_process(this: std.ffi.MutPtr<hushward.object.Interface>, block: std.ffi.Ptr<hushward.vst3.ProcessData>) -> i32 {
+pub fn processor_process(this: std.ffi.Ptr<hushward.object.Interface>, block: std.ffi.Ptr<hushward.vst3.ProcessData>) -> i32 {
     provide { std.Unsafe, hushward.host.Host, hushward.engine.Engine } {
         let data = block.read()
-        with(this, |plugin| plugin.process(data))
+        pass_through(data)
+        if hushward.object.share_now<Plugin>(this.read().audio, KEY) is .Some(shared) {
+            defer shared.release()
+            shared.with(|plugin| plugin.process(data))
+        }
     }
     hushward.vst3.Outcome.Ok.code()
 }
 
 @c_fn("hw_processor_tail")
-pub fn processor_tail(this: std.ffi.MutPtr<hushward.object.Interface>) -> u32 {
+pub fn processor_tail(this: std.ffi.Ptr<hushward.object.Interface>) -> u32 {
     provide { std.Unsafe, hushward.engine.Engine } { with(this, |plugin| plugin.latency(plugin.is_on(.Light))) }
+}
+
+fn channel_of(bus: hushward.vst3.AudioBus, index: u64) -> Option<std.ffi.MutPtr<f32>> needs { std.Unsafe } {
+    if bus.samples.is_null() || index.to_i32() >= bus.channels { return .None }
+    let samples = bus.samples.read_at(index)
+    if samples.is_null() { .None } else { .Some(samples) }
+}
+
+fn pass_through(data: hushward.vst3.ProcessData) needs { std.Unsafe } {
+    if data.frames <= 0 || data.output_count < 1 { return }
+    let output = data.outputs.read()
+    for index in 0..std.num.max(output.channels, 0).to_u64() {
+        let .Some(to) = channel_of(output, index) else { continue }
+        let from: Option<std.ffi.MutPtr<f32>> = if data.input_count < 1 { .None } else { channel_of(data.inputs.read(), index) }
+        for i in 0..data.frames.to_u64() { to.write_at(i, if from is .Some(source) { source.read_at(i) } else { 0.0 }) }
+    }
+    data.outputs.write(hushward.vst3.AudioBus { silence: 0, ..output })
 }
 
 fn Plugin.process(plugin: Plugin, data: hushward.vst3.ProcessData) needs { std.Unsafe, hushward.host.Host, hushward.engine.Engine } {
@@ -122,31 +144,19 @@ fn Plugin.process(plugin: Plugin, data: hushward.vst3.ProcessData) needs { std.U
             if Parameter.from_id(id) is .Some(parameter) && parameter != .Light { plugin.set(parameter, value) }
         })
     }
-    if data.frames <= 0 || data.input_count < 1 || data.output_count < 1 { return }
-    let input = data.inputs.read()
-    let output = data.outputs.read()
-    let channels = std.num.min(input.channels, output.channels)
-    if channels < 1 || input.samples.is_null() || output.samples.is_null() { return }
-    let frames = data.frames.to_u64()
-    for channel in 0..channels.to_u64() {
-        copy(input.samples.read_at(channel), output.samples.read_at(channel), frames)
-    }
-    data.outputs.write(hushward.vst3.AudioBus { silence: 0, ..output })
     let engine = plugin.engine.load(.Acquire)
     plugin.observe(engine)
+    if data.frames <= 0 || data.input_count < 1 || data.output_count < 1 { return }
+    let output = data.outputs.read()
+    let .Some(left) = channel_of(output, 0) else { return }
     hushward.engine.Engine.process(
         engine,
-        output.samples.read(),
-        if channels > 1 { .Some(output.samples.read_at(1)) } else { .None },
-        frames,
+        left,
+        channel_of(output, 1),
+        data.frames.to_u64(),
         if plugin.is_on(.Bypass) { 0.0 } else { plugin.value(.Strength).to_f32() },
         data.mode == hushward.vst3.OFFLINE,
     )
-}
-
-fn copy(from: std.ffi.MutPtr<f32>, to: std.ffi.MutPtr<f32>, frames: u64) needs { std.Unsafe } {
-    if from.raw() == to.raw() { return }
-    for i in 0..frames { to.write_at(i, from.read_at(i)) }
 }
 
 fn Plugin.observe(plugin: Plugin, engine: u64) {

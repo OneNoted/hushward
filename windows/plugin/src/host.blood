@@ -108,7 +108,7 @@ pub fn save(stream: std.ffi.Ptr<Stream>, saved: Saved) -> bool needs { std.Unsaf
     let bytes = std.mem.size_of<Saved>().to_i32()
     let source = saved
     let done: i32 = 0
-    Host.stream_transfer(stream.read().methods.read().write, stream, mut source, bytes, mut done) == 0
+    Host.stream_transfer(stream.read().methods.read().write, stream, mut source, bytes, mut done) == 0 && done == bytes
 }
 
 pub fn load(stream: std.ffi.Ptr<Stream>) -> Option<Saved> needs { std.Unsafe, Host } {

@@ -2,30 +2,34 @@ namespace hushward.object
 
 @repr(C)
 @derive(Copy)
-pub struct Interface { pub methods: std.ffi.MutPtr<std.ffi.CFn<fn()>>, pub state: u64 }
+pub struct Interface {
+    pub methods: std.ffi.MutPtr<std.ffi.CFn<fn()>>
+    pub state: u64
+    pub audio: u64
+}
 
 pub extern service Memory {
     fn allocate(count: u64, size: u64) -> Option<std.ffi.MutPtr<Interface>> = "calloc";
-    fn free(object: std.ffi.MutPtr<Interface>) = "free";
+    fn free(object: std.ffi.Ptr<Interface>) = "free";
 }
 
-pub fn create(state: u64, tables: [Vec<std.ffi.CFn<fn()>>]) -> Option<std.ffi.MutPtr<Interface>> needs { std.Unsafe, Memory } {
+pub fn create(state: u64, audio: u64, tables: [Vec<std.ffi.CFn<fn()>>]) -> Option<std.ffi.Ptr<Interface>> needs { std.Unsafe, Memory } {
     let bytes = tables.len() * std.mem.size_of<Interface>()
     for table in tables { bytes += table.len() * std.mem.size_of<std.ffi.CFn<fn()>>() }
     let object = Memory.allocate(1, bytes)?
     let methods = std.ffi.MutPtr.from_raw<std.ffi.CFn<fn()>>(object.add(tables.len()).raw())
     for i in 0..tables.len() {
-        object.write_at(i, Interface { methods, state })
+        object.write_at(i, Interface { methods, state, audio })
         for method in tables[i] {
             methods.write(method)
             methods = methods.add(1)
         }
     }
-    .Some(object)
+    .Some(std.ffi.Ptr.from_raw(object.raw()))
 }
 
-pub fn publish<T: Portable + Shareable>(move value: T) -> Option<u64> {
-    match std.hot.try_box_new_shared(Shared.new(value)) {
+pub fn publish<T: Portable + Shareable>(move shared: Shared<T>) -> Option<u64> {
+    match std.hot.try_box_new_shared(shared) {
         .Ok(state) => .Some(state),
         .Err(refused) => {
             refused.release()
@@ -34,17 +38,36 @@ pub fn publish<T: Portable + Shareable>(move value: T) -> Option<u64> {
     }
 }
 
+pub fn discard<T: Portable + Shareable>(state: u64) {
+    if std.hot.try_box_into_inner<Shared<T>>(state) is .Some(shared) { shared.release() }
+}
+
+fn claim<T: Portable + Shareable>(state: u64, key: std.hot.BoxKey<Shared<T>>) -> std.hot.BoxClaim<Shared<T>> {
+    match std.hot.try_box_lease<Shared<T>>(state, key) {
+        .Claimed { value } => {
+            let (lease, held) = move value
+            let copy = held.share()
+            std.hot.box_restore(move lease, move held)
+            .Claimed { value: move copy }
+        },
+        .Invalid => .Invalid,
+        .Busy => .Busy,
+    }
+}
+
 pub fn share<T: Portable + Shareable>(state: u64, key: std.hot.BoxKey<Shared<T>>) -> Shared<T> {
     loop {
-        match std.hot.try_box_lease<Shared<T>>(state, key) {
-            .Claimed { value } => {
-                let (lease, held) = move value
-                let copy = held.share()
-                std.hot.box_restore(move lease, move held)
-                return move copy
-            },
+        match claim<T>(state, key) {
+            .Claimed { value } => return move value,
             .Invalid => assert false,
             .Busy => (),
         }
+    }
+}
+
+pub fn share_now<T: Portable + Shareable>(state: u64, key: std.hot.BoxKey<Shared<T>>) -> Option<Shared<T>> {
+    match claim<T>(state, key) {
+        .Claimed { value } => .Some(move value),
+        .Invalid | .Busy => .None,
     }
 }
