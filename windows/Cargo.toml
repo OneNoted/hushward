@@ -1,0 +1,29 @@
+[package]
+name = "hushward"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.96"
+description = "Real-time microphone noise suppression for Windows on NVIDIA GPUs"
+license = "MIT"
+publish = false
+
+[workspace]
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4", features = ["derive"] }
+cpal = "0.18"
+ctrlc = { version = "3", features = ["termination"] }
+hound = "3.5"
+libloading = "0.9"
+realfft = "3.5"
+ringbuf = "0.4"
+rubato = "5"
+sha2 = "0.10"
+
+[profile.release]
+lto = "thin"
+strip = "debuginfo"
+
+[profile.dev]
+opt-level = 2
