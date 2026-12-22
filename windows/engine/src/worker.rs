@@ -12,7 +12,7 @@ use ringbuf::{
 };
 use std::{
     sync::{
-        Arc,
+        Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering::*},
     },
     thread,
@@ -25,6 +25,17 @@ pub const FAILED: u8 = 2;
 pub const RESTART: u8 = 3;
 
 const LIMIT: f64 = 0.6;
+
+pub static IDLE: Mutex<Vec<Model>> = Mutex::new(Vec::new());
+static CHOSEN: Mutex<[Option<usize>; 2]> = Mutex::new([None; 2]);
+
+fn locked<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+pub fn release_models() {
+    locked(&IDLE).clear();
+}
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Mode {
@@ -66,6 +77,7 @@ pub struct Shared {
     pub stop: AtomicBool,
     pub offline: AtomicBool,
     pub band: AtomicU32,
+    pub context_ms: AtomicU32,
     pub micros: AtomicU32,
     pub gaps: AtomicU32,
 }
@@ -86,6 +98,9 @@ impl Worker {
     }
 
     fn load(&self) -> Result<Model> {
+        if let Some(model) = locked(&IDLE).pop() {
+            return Ok(model);
+        }
         let bytes = assets::model(std::env::var_os("HUSHWARD_MODEL").map(Into::into), true)?;
         Model::load(&bytes, Gpu::open(0)?)
     }
@@ -103,16 +118,29 @@ impl Worker {
 
     fn work(&mut self) -> Result<()> {
         let mut model = self.load()?;
+        let slot = self.mode as usize;
+        let known = locked(&CHOSEN)[slot];
+        let mut preset = match known {
+            Some(preset) => preset,
+            None => self.choose(&mut model, 0)?,
+        };
+        locked(&CHOSEN)[slot] = Some(preset);
+        self.serve(&mut model, &mut preset)?;
+        locked(&IDLE).push(model);
+        Ok(())
+    }
+
+    fn serve(&mut self, model: &mut Model, preset: &mut usize) -> Result<()> {
         let presets = self.mode.presets();
-        let mut preset = self.choose(&mut model, 0)?;
         let mut clean = Vec::new();
         let mut raw = vec![0.0; 4096];
         while !self.shared.stop.load(Acquire) {
-            let (band, context) = presets[preset];
+            let (band, context) = presets[*preset];
             let mut stream = Stream::new(self.rate, band, self.mode.timing(context))?;
-            tune::measure(&mut model, band, self.mode.timing(context))?;
+            tune::measure(model, band, self.mode.timing(context))?;
             self.input.clear();
             self.shared.band.store(band, Relaxed);
+            self.shared.context_ms.store(context as u32, Relaxed);
             self.shared.state.store(READY, Release);
             let mut late = 0.0f32;
             while !self.shared.stop.load(Acquire) && self.shared.state.load(Acquire) == READY {
@@ -132,15 +160,15 @@ impl Worker {
                 while stream.ready() {
                     let started = Instant::now();
                     clean.clear();
-                    stream.process(&mut model, &mut clean)?;
+                    stream.process(model, &mut clean)?;
                     let took = started.elapsed();
                     self.shared.micros.store(took.as_micros() as u32, Relaxed);
                     let over = took.as_millis() as usize > self.mode.compute_ms();
                     late = late * 0.98 + f32::from(u8::from(over));
                     self.output.push_slice(&clean);
                 }
-                if live && late >= 5.0 && preset + 1 < presets.len() {
-                    preset += 1;
+                if live && late >= 5.0 && *preset + 1 < presets.len() {
+                    *preset += 1;
                     self.shared.state.store(RESTART, Release);
                 }
             }

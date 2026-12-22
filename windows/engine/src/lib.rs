@@ -11,7 +11,10 @@ use ringbuf::{
 };
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
-    sync::{Arc, atomic::Ordering::*},
+    sync::{
+        Arc,
+        atomic::{AtomicU32, Ordering::*},
+    },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
@@ -37,6 +40,7 @@ pub struct Engine {
 pub struct Status {
     pub state: u32,
     pub band: u32,
+    pub context_ms: u32,
     pub micros: u32,
     pub gaps: u32,
 }
@@ -94,7 +98,7 @@ impl Engine {
         }
     }
 
-    pub fn process(&mut self, mut channels: [&mut [f32]; 2], strength: f32, offline: bool) {
+    pub fn process(&mut self, channels: &mut [&mut [f32]], strength: f32, offline: bool) {
         let frames = channels[0].len();
         self.shared.offline.store(offline, Release);
         if offline {
@@ -105,9 +109,9 @@ impl Engine {
         }
         let state = self.shared.state.load(Acquire);
         self.mono.clear();
-        let [left, right] = &channels;
+        let share = 1.0 / channels.len() as f32;
         self.mono
-            .extend(left.iter().zip(right.iter()).map(|(l, r)| 0.5 * (l + r)));
+            .extend((0..frames).map(|i| channels.iter().map(|c| c[i]).sum::<f32>() * share));
         if state == READY {
             if self.aligner.start(self.position) {
                 self.output.clear();
@@ -159,6 +163,7 @@ impl Engine {
         Status {
             state: u32::from(shared.state.load(Acquire)),
             band: shared.band.load(Relaxed),
+            context_ms: shared.context_ms.load(Relaxed),
             micros: shared.micros.load(Relaxed),
             gaps: shared.gaps.load(Relaxed),
         }
@@ -216,18 +221,20 @@ pub unsafe extern "C" fn hushward_process(
     strength: f32,
     offline: u32,
 ) -> u32 {
-    if engine.is_null() || left.is_null() || right.is_null() || left == right {
+    if engine.is_null() || left.is_null() || left == right {
         return 0;
     }
     let run = || {
         let frames = frames as usize;
-        let channels = unsafe {
-            [
-                std::slice::from_raw_parts_mut(left, frames),
-                std::slice::from_raw_parts_mut(right, frames),
-            ]
-        };
-        unsafe { &mut *engine }.process(channels, strength.clamp(0.0, 1.0), offline != 0);
+        let left = unsafe { std::slice::from_raw_parts_mut(left, frames) };
+        let engine = unsafe { &mut *engine };
+        let strength = strength.clamp(0.0, 1.0);
+        if right.is_null() {
+            engine.process(&mut [left], strength, offline != 0);
+        } else {
+            let right = unsafe { std::slice::from_raw_parts_mut(right, frames) };
+            engine.process(&mut [left, right], strength, offline != 0);
+        }
     };
     u32::from(catch_unwind(AssertUnwindSafe(run)).is_ok())
 }
@@ -237,6 +244,31 @@ pub unsafe extern "C" fn hushward_status(engine: *const Engine, status: *mut Sta
     if !engine.is_null() && !status.is_null() {
         unsafe { status.write((*engine).status()) };
     }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn hushward_release() {
+    let _ = catch_unwind(worker::release_models);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn hushward_allocate(words: usize) -> *mut u64 {
+    Box::into_raw(vec![0u64; words].into_boxed_slice()).cast()
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hushward_free(memory: *mut u64, words: usize) {
+    if !memory.is_null() {
+        let memory = std::ptr::slice_from_raw_parts_mut(memory, words);
+        drop(unsafe { Box::from_raw(memory) });
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn hushward_count(counter: *const AtomicU32, by: i32) -> u32 {
+    unsafe { &*counter }
+        .fetch_add(by as u32, AcqRel)
+        .wrapping_add(by as u32)
 }
 
 #[cfg(test)]
@@ -260,7 +292,7 @@ mod tests {
         let mut out = Vec::new();
         for part in input.chunks(block) {
             let (mut left, mut right) = (part.to_vec(), part.to_vec());
-            engine.process([&mut left, &mut right], strength, true);
+            engine.process(&mut [&mut left, &mut right], strength, true);
             assert_eq!(left, right);
             out.extend(left);
         }
@@ -293,8 +325,10 @@ mod tests {
             let delay = latency(rate, block, mode) as usize;
             let out = run(&mut engine, &input, block as usize, 1.0);
             assert_eq!(engine.status().gaps, 0, "{rate}");
-            let band = engine.status().band;
-            let timing = mode.timing(500);
+            let Status {
+                band, context_ms, ..
+            } = engine.status();
+            let timing = mode.timing(context_ms as usize);
             let expected = clean(&mut model, rate, band, timing, &input).unwrap();
             let settled = rate as usize / 10;
             for (i, (a, b)) in out[delay..].iter().zip(&expected).enumerate().skip(settled) {
