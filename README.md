@@ -3,6 +3,8 @@
 Microphone noise suppression for Linux using [NVIDIA NemotronLabs RE-USE](https://huggingface.co/nvidia/NVIDIA-NemotronLabs-RE-USE).
 Written in Rust, with PipeWire for audio and CPU or Vulkan inference. Audio stays on your machine.
 
+On Windows with an NVIDIA GPU, use the separate [Windows version](windows/README.md).
+
 ## Install
 
 Requires Linux, PipeWire and [mise](https://mise.jdx.dev/getting-started.html),
