@@ -30,19 +30,17 @@ pub fn Matrix.add_product(m: Matrix, x: [f32], stride: u64, rows: u64, mut y: [f
         let weight = m.data.view_of()[panel * size..(panel + 1) * size]
         let row: u64 = 0
         while row < rows {
-            let left = rows - row
             let from = x[row * stride..]
             let at = row * width + panel * PANEL
-            if left >= 6 {
-                add_six(weight, from, stride, mut y[at..], width)
-                row += 6
-            } else if left >= 3 {
-                add_three(weight, from, stride, mut y[at..], width)
-                row += 3
-            } else {
-                add_one(weight, from, stride, mut y[at..], width)
-                row += 1
+            match rows - row {
+                1 => add_one(weight, from, stride, mut y[at..], width),
+                2 => add_two(weight, from, stride, mut y[at..], width),
+                3 => add_three(weight, from, stride, mut y[at..], width),
+                4 => add_four(weight, from, stride, mut y[at..], width),
+                5 => add_five(weight, from, stride, mut y[at..], width),
+                _ => add_six(weight, from, stride, mut y[at..], width),
             }
+            row += 6
         }
     }
 }
@@ -51,7 +49,16 @@ pub fn Matrix.add_product(m: Matrix, x: [f32], stride: u64, rows: u64, mut y: [f
 priv fn add_six(weight: [f32], x: [f32], stride: u64, mut y: [f32], width: u64) { add_rows(6, weight, x, stride, mut y, width) }
 
 @inline(never)
+priv fn add_five(weight: [f32], x: [f32], stride: u64, mut y: [f32], width: u64) { add_rows(5, weight, x, stride, mut y, width) }
+
+@inline(never)
+priv fn add_four(weight: [f32], x: [f32], stride: u64, mut y: [f32], width: u64) { add_rows(4, weight, x, stride, mut y, width) }
+
+@inline(never)
 priv fn add_three(weight: [f32], x: [f32], stride: u64, mut y: [f32], width: u64) { add_rows(3, weight, x, stride, mut y, width) }
+
+@inline(never)
+priv fn add_two(weight: [f32], x: [f32], stride: u64, mut y: [f32], width: u64) { add_rows(2, weight, x, stride, mut y, width) }
 
 @inline(never)
 priv fn add_one(weight: [f32], x: [f32], stride: u64, mut y: [f32], width: u64) { add_rows(1, weight, x, stride, mut y, width) }
