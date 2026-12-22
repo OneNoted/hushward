@@ -57,9 +57,49 @@ impl Converter {
     }
 }
 
+pub fn recording(samples: &[f32], from: u32, to: u32) -> Result<Vec<f32>> {
+    let mut converter = Converter::new(from, to)?;
+    let delay = converter.inner.output_delay();
+    let length = (samples.len() as u64 * u64::from(to)).div_ceil(u64::from(from)) as usize;
+    let mut out = Vec::with_capacity(length + delay + converter.chunk.len());
+    converter.convert(samples, &mut out)?;
+    while out.len() < delay + length {
+        converter.convert(&[0.0; CHUNK], &mut out)?;
+    }
+    out.drain(..delay);
+    out.truncate(length);
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recordings_keep_their_length_and_position() {
+        for from in [11025, 12000, 88200, 96000, 192000] {
+            for seconds in [0.001, 0.37, 1.0] {
+                let count = (f64::from(from) * seconds) as usize;
+                let mut samples = vec![0.0; count];
+                samples[count / 2] = 1.0;
+                let out = recording(&samples, from, 48000).unwrap();
+                let ratio = 48000.0 / f64::from(from);
+                assert!(
+                    (out.len() as f64 - count as f64 * ratio).abs() < 1.0,
+                    "{from}: {}",
+                    out.len()
+                );
+                let peak = (0..out.len())
+                    .max_by(|&a, &b| out[a].total_cmp(&out[b]))
+                    .unwrap();
+                let expected = (count / 2) as f64 * ratio;
+                assert!(
+                    (peak as f64 - expected).abs() <= 1.0,
+                    "{from}: {peak} != {expected}"
+                );
+            }
+        }
+    }
 
     fn run(from: u32, to: u32, relative: f64) -> Vec<f32> {
         let mut converter = Converter::new(from, to).unwrap();

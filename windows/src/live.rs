@@ -269,7 +269,8 @@ pub fn run(model: &mut Model, options: &Options) -> Result<()> {
         .map(|s| Instant::now() + Duration::from_secs_f32(s));
     let mut session = Some(Session::open(options)?);
     eprintln!("Pick the cable's output as the microphone in your app. Ctrl-C stops.");
-    while !stop.load(Relaxed) {
+    let left = || end.map(|end| end.saturating_duration_since(Instant::now()));
+    while !stop.load(Relaxed) && left() != Some(Duration::ZERO) {
         let result = match session.take() {
             Some(session) => session.run(model, options, &stop, end),
             None => match Session::open(options) {
@@ -284,7 +285,8 @@ pub fn run(model: &mut Model, options: &Options) -> Result<()> {
             Ok(()) => break,
             Err(error) => {
                 eprintln!("\n{error:#}. Trying again...");
-                thread::park_timeout(Duration::from_secs(2));
+                let pause = Duration::from_secs(2);
+                thread::park_timeout(left().map_or(pause, |left| left.min(pause)));
             }
         }
     }

@@ -139,13 +139,11 @@ fn run(cli: &Cli) -> Result<()> {
             } else {
                 48000
             };
-            let mut source = samples;
-            if working != rate {
-                let mut converted = Vec::new();
-                source.extend([0.0; 4096]);
-                resample::Converter::new(rate, working)?.convert(&source, &mut converted)?;
-                source = converted;
-            }
+            let source = if working == rate {
+                samples
+            } else {
+                resample::recording(&samples, rate, working)?
+            };
             let timing = Timing {
                 context_ms: 4000,
                 hop_ms: 1000,
