@@ -14,7 +14,7 @@ const MONO: u64 = 524288;
 const MAGIC: u32 = 826431304;
 
 const CLASS: hushward.raw.Id = hushward.raw.Id { a: 0x6D1F0C52, b: 0x8A3B4E77, c: 0x9C25D4E1, d: 0x7B60F3A9 };
-const UNKNOWN: hushward.raw.Id = hushward.raw.Id { a: 0x00000000, b: 0x00000000, c: 0xC0000000, d: 0x00000046 };
+pub const UNKNOWN: hushward.raw.Id = hushward.raw.Id { a: 0x00000000, b: 0x00000000, c: 0xC0000000, d: 0x00000046 };
 const PLUGIN_BASE: hushward.raw.Id = hushward.raw.Id { a: 0x22888DDB, b: 0x156E45AE, c: 0x8358B348, d: 0x08190625 };
 const FACTORY: hushward.raw.Id = hushward.raw.Id { a: 0x7A4D811C, b: 0x52114A1F, c: 0xAED9D2EE, d: 0x0B43BF9F };
 const FACTORY2: hushward.raw.Id = hushward.raw.Id { a: 0x0007B650, b: 0xF24B4C0B, c: 0xA464EDB9, d: 0xF00B2ABB };
@@ -33,12 +33,13 @@ const BLOCK: u64 = 56;
 const CHANNELS: u64 = 64;
 const VALUES: u64 = 72;
 const SCRATCH: u64 = 96;
+pub const STATUS: u64 = 128;
 const TABLES: u64 = 160;
 const WORDS: u64 = 96;
 
 pub fn unsupported() -> i32 { if std.os.windows() { -2147467263 } else { 3 } }
 pub fn invalid() -> i32 { if std.os.windows() { -2147024809 } else { 2 } }
-fn no_interface() -> i32 { if std.os.windows() { -2147467262 } else { -1 } }
+pub fn no_interface() -> i32 { if std.os.windows() { -2147467262 } else { -1 } }
 
 @export("ModuleEntry")
 pub fn module_entry(handle: u64) -> bool { handle != 0 }
@@ -199,6 +200,11 @@ pub fn set_active(plugin: u64, active: bool) -> i32 needs { std.Unsafe, hushward
     OK
 }
 
+pub fn delay(plugin: u64, fast: u32) -> u32 needs { std.Unsafe, hushward.engine.Engine } {
+    let rate = hushward.raw.get_u32(plugin + RATE)
+    (hushward.engine.Engine.latency(rate, hushward.raw.get_u32(plugin + BLOCK), fast) * 1000 + rate / 2) / rate
+}
+
 pub fn latency(plugin: u64) -> u32 needs { std.Unsafe, hushward.engine.Engine } {
     hushward.engine.Engine.latency(
         hushward.raw.get_u32(plugin + RATE),
@@ -275,8 +281,12 @@ pub fn process(plugin: u64, data: u64) -> i32 needs { std.Unsafe, hushward.raw.H
     hushward.raw.put_u64(output + 8, 0)
     let bypass = hushward.raw.get_f64(plugin + VALUES + 16) >= 0.5
     let strength = if bypass { 0.0 } else { hushward.raw.get_f64(plugin + VALUES) }
+    let engine = hushward.raw.get_u64(plugin + ENGINE)
+    let status = plugin + STATUS
+    hushward.engine.Engine.status(engine, status)
+    hushward.raw.put_u32(status + 20, hushward.raw.get_u32(status + 20) + 1 & 0xFFFFFF)
     hushward.engine.Engine.process(
-        hushward.raw.get_u64(plugin + ENGINE),
+        engine,
         hushward.raw.get_u64(targets),
         if channels > 1 { hushward.raw.get_u64(targets + 8) } else { 0 },
         frames.to_u32(),
@@ -301,6 +311,28 @@ pub fn set_value(plugin: u64, id: u32, value: f64) -> i32 needs { std.Unsafe, hu
     store(plugin, id, value)
     if before != is_fast(plugin) { restart(plugin, LATENCY_CHANGED) }
     OK
+}
+
+fn notify(plugin: u64, method: u64, id: u32) needs { std.Unsafe, hushward.raw.Host } {
+    let handler = hushward.raw.get_u64(plugin + HANDLER)
+    if handler != 0 { let _ = hushward.raw.Host.edit(hushward.raw.method(handler, method), handler, id) }
+}
+
+pub fn begin(plugin: u64, id: u32) needs { std.Unsafe, hushward.raw.Host } { notify(plugin, 3, id) }
+
+pub fn end(plugin: u64, id: u32) needs { std.Unsafe, hushward.raw.Host } { notify(plugin, 5, id) }
+
+pub fn change(plugin: u64, id: u32, value: f64) needs { std.Unsafe, hushward.raw.Host } {
+    store(plugin, id, value)
+    let handler = hushward.raw.get_u64(plugin + HANDLER)
+    if handler != 0 { let _ = hushward.raw.Host.perform(hushward.raw.method(handler, 4), handler, id, value) }
+}
+
+pub fn tap(plugin: u64, id: u32, value: f64) needs { std.Unsafe, hushward.raw.Host } {
+    begin(plugin, id)
+    change(plugin, id, value)
+    end(plugin, id)
+    if id == FAST { restart(plugin, LATENCY_CHANGED) }
 }
 
 pub fn restart(plugin: u64, flags: i32) needs { std.Unsafe, hushward.raw.Host } {

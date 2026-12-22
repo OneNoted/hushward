@@ -1,0 +1,32 @@
+namespace hushward.win;
+
+pub extern service Win {
+    @target(os: "windows") fn module(name: u64) -> u64 = "GetModuleHandleW";
+    @target(os: "windows") fn register_class(class: u64) -> u16 = "RegisterClassExW";
+    @target(os: "windows") fn unregister_class(name: u64, instance: u64) -> i32 = "UnregisterClassW";
+    @target(os: "windows") fn create_window(extended: u32, class: u64, title: u64, style: u32, x: i32, y: i32, width: i32, height: i32, parent: u64, menu: u64, instance: u64, data: u64) -> u64 = "CreateWindowExW";
+    @target(os: "windows") fn destroy_window(window: u64) -> i32 = "DestroyWindow";
+    @target(os: "windows") fn default_procedure(window: u64, message: u32, w: u64, l: i64) -> i64 = "DefWindowProcW";
+    @target(os: "windows") fn set_data(window: u64, index: i32, value: u64) -> u64 = "SetWindowLongPtrW";
+    @target(os: "windows") fn get_data(window: u64, index: i32) -> u64 = "GetWindowLongPtrW";
+    @target(os: "windows") fn begin_paint(window: u64, paint: u64) -> u64 = "BeginPaint";
+    @target(os: "windows") fn end_paint(window: u64, paint: u64) -> i32 = "EndPaint";
+    @target(os: "windows") fn client_rect(window: u64, rect: u64) -> i32 = "GetClientRect";
+    @target(os: "windows") fn invalidate(window: u64, rect: u64, erase: i32) -> i32 = "InvalidateRect";
+    @target(os: "windows") fn set_timer(window: u64, id: u64, milliseconds: u32, callback: u64) -> u64 = "SetTimer";
+    @target(os: "windows") fn set_capture(window: u64) -> u64 = "SetCapture";
+    @target(os: "windows") fn release_capture() -> i32 = "ReleaseCapture";
+    @target(os: "windows") fn load_cursor(instance: u64, name: u64) -> u64 = "LoadCursorW";
+    @target(os: "windows") fn window_dpi(window: u64) -> u32 = "GetDpiForWindow";
+    @target(os: "windows") fn system_dpi() -> u32 = "GetDpiForSystem";
+    @target(os: "windows") fn create_context(context: u64) -> u64 = "CreateCompatibleDC";
+    @target(os: "windows") fn delete_context(context: u64) -> i32 = "DeleteDC";
+    @target(os: "windows") fn create_bitmap(context: u64, info: u64, usage: u32, bits: u64, section: u64, offset: u32) -> u64 = "CreateDIBSection";
+    @target(os: "windows") fn select(context: u64, object: u64) -> u64 = "SelectObject";
+    @target(os: "windows") fn delete(object: u64) -> i32 = "DeleteObject";
+    @target(os: "windows") fn blit(to: u64, x: i32, y: i32, width: i32, height: i32, from: u64, from_x: i32, from_y: i32, operation: u32) -> i32 = "BitBlt";
+    @target(os: "windows") fn create_font(height: i32, width: i32, escapement: i32, orientation: i32, weight: i32, italic: u32, underline: u32, strike: u32, charset: u32, precision: u32, clip: u32, quality: u32, family: u32, name: u64) -> u64 = "CreateFontW";
+    @target(os: "windows") fn text_color(context: u64, color: u32) -> u32 = "SetTextColor";
+    @target(os: "windows") fn background_mode(context: u64, mode: i32) -> i32 = "SetBkMode";
+    @target(os: "windows") fn draw_text(context: u64, text: u64, length: i32, rect: u64, format: u32) -> i32 = "DrawTextW";
+}

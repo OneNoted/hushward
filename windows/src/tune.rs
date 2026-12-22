@@ -21,6 +21,7 @@ const fn preset(rate: u32, context_ms: usize, hop_ms: usize) -> Preset {
             hop_ms,
             lookahead_ms: 20,
             overlap_ms: 5,
+            reminder_ms: 160,
         },
     }
 }
@@ -30,7 +31,7 @@ pub const PRESETS: [Preset; 5] = [
     preset(48000, 500, 40),
     preset(24000, 500, 40),
     preset(16000, 500, 40),
-    preset(16000, 260, 40),
+    preset(16000, 400, 40),
 ];
 
 pub fn measure(model: &mut Model, rate: u32, timing: Timing) -> Result<Duration> {

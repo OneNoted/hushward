@@ -5,6 +5,9 @@ use std::collections::VecDeque;
 const FRAME_MS: usize = 5;
 const TOKEN_FRAMES: usize = 4;
 const BAND_BINS: usize = 20;
+const SETTLE_MS: usize = 100;
+const FORGET_MS: f32 = 5000.0;
+const VOICE_BINS: std::ops::Range<usize> = 4..40;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Timing {
@@ -12,6 +15,7 @@ pub struct Timing {
     pub hop_ms: usize,
     pub lookahead_ms: usize,
     pub overlap_ms: usize,
+    pub reminder_ms: usize,
 }
 
 impl Timing {
@@ -34,7 +38,11 @@ impl Timing {
             "Overlap must be 5, 10, 15 or 20 ms"
         );
         ensure!(
-            self.context_ms >= self.hop_ms + self.lookahead_ms + 40,
+            self.reminder_ms.is_multiple_of(token),
+            "Reminder must be a multiple of {token} ms"
+        );
+        ensure!(
+            self.context_ms >= self.reminder_ms + self.hop_ms + self.lookahead_ms + 40,
             "Context must cover the hop, the lookahead and 40 ms more"
         );
         Ok(self)
@@ -83,6 +91,10 @@ fn blend(dry: &[[f32; 2]], wet: &[[f32; 2]], level: f32, out: &mut [[f32; 2]]) {
 
 pub struct Stream {
     spectrum: Spectrum,
+    history: Vec<f32>,
+    reminder: usize,
+    loudest: f32,
+    fade: f32,
     covered: usize,
     level: f32,
     dry: Vec<f32>,
@@ -111,7 +123,11 @@ impl Stream {
             level: (covered - 1) as f32 / (spectrum.bins - 1) as f32,
             dry: vec![0.0; spectrum.frames(samples) * spectrum.bins * 2],
             mixed: vec![0.0; spectrum.bins * 2],
-            window: vec![0.0; timing.context_ms / FRAME_MS * spectrum.hop],
+            history: vec![0.0; (timing.reminder_ms + SETTLE_MS) / FRAME_MS * spectrum.hop],
+            reminder: timing.reminder_ms / FRAME_MS * spectrum.hop,
+            loudest: 0.0,
+            fade: 0.5f32.powf(timing.hop_ms as f32 / FORGET_MS),
+            window: vec![0.0; samples],
             pending: VecDeque::new(),
             sum: vec![0.0; length],
             weight: vec![0.0; length],
@@ -152,12 +168,25 @@ impl Stream {
 
     fn advance(&mut self, hop: usize) {
         let kept = self.window.len() - hop;
-        self.window.copy_within(hop.., 0);
+        self.window
+            .copy_within(self.reminder + hop.., self.reminder);
         for (slot, value) in self.window[kept..]
             .iter_mut()
             .zip(self.pending.drain(..hop))
         {
             *slot = value;
+        }
+        if self.reminder > 0 {
+            self.history.extend_from_slice(&self.window[kept..]);
+            self.history.drain(..hop);
+        }
+    }
+
+    fn remember(&mut self, voice: f32) {
+        self.loudest *= self.fade;
+        if voice > self.loudest * 0.5 && voice > 0.0 {
+            self.loudest = self.loudest.max(voice);
+            self.window[..self.reminder].copy_from_slice(&self.history[..self.reminder]);
         }
     }
 
@@ -183,7 +212,9 @@ impl Stream {
             output.iter().all(|v| v.is_finite()),
             "The model returned invalid audio"
         );
+        let mut voice = 0.0;
         for (t, wet) in output.chunks_exact(covered * 2).enumerate() {
+            voice += energy(&wet.as_chunks().0[VOICE_BINS]);
             let cleared = wet.chunks_exact(2).filter(|v| **v == [0.0, 0.0]).count() * 2 > covered;
             let dry = &self.dry[(first + t) * bins * 2..][..bins * 2];
             let mixed = self.mixed.as_chunks_mut::<2>().0;
@@ -205,6 +236,9 @@ impl Stream {
                 .zip(&self.weight)
                 .map(|(s, w)| if *w > 1e-6 { s / w } else { 0.0 }),
         );
+        if self.reminder > 0 {
+            self.remember(voice);
+        }
         for buffer in [&mut self.sum, &mut self.weight] {
             buffer.copy_within(hop.., 0);
             let kept = buffer.len() - hop;
@@ -308,6 +342,7 @@ mod tests {
             hop_ms: 40,
             lookahead_ms: 80,
             overlap_ms: 20,
+            reminder_ms: 0,
         };
         let mut model = model();
         let first = clean(&mut model, 16000, 16000, timing, &input).unwrap();
@@ -334,6 +369,7 @@ mod tests {
                 hop_ms: 40,
                 lookahead_ms: 80,
                 overlap_ms: 20,
+                reminder_ms: 0,
             };
             let reference = whole(&mut model, rate, &input).unwrap();
             let output = clean(&mut model, rate, rate, timing, &input).unwrap();
@@ -375,12 +411,40 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "needs an NVIDIA GPU and the model"]
+    fn a_speech_reminder_silences_clicks_between_words() {
+        let (speech, _) = fixture();
+        let mut input = speech.repeat(3);
+        let start = input.len();
+        input.extend((0..32000).map(|i| {
+            let since = i % 2000;
+            let noise = ((i * 7919 % 1009) as f32 / 504.5 - 1.0) * 0.3;
+            noise * (-(since as f32) / 60.0).exp()
+        }));
+        let mut model = model();
+        let mut leftover = |reminder_ms| -> f32 {
+            let timing = Timing {
+                context_ms: 500,
+                hop_ms: 40,
+                lookahead_ms: 20,
+                overlap_ms: 5,
+                reminder_ms,
+            };
+            let out = clean(&mut model, 16000, 16000, timing, &input).unwrap();
+            out[start + 12000..].iter().map(|v| v * v).sum()
+        };
+        let (without, with) = (leftover(0), leftover(160));
+        assert!(with < without * 0.1, "{without} -> {with}");
+    }
+
+    #[test]
     fn rejects_bad_timing() {
         let timing = |context_ms, hop_ms, lookahead_ms| Timing {
             context_ms,
             hop_ms,
             lookahead_ms,
             overlap_ms: 20,
+            reminder_ms: 0,
         };
         assert!(timing(500, 40, 20).validate().is_ok());
         assert!(timing(500, 30, 20).validate().is_err());

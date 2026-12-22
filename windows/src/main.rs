@@ -144,6 +144,7 @@ fn run(cli: &Cli) -> Result<()> {
                 hop_ms: 1000,
                 lookahead_ms: 1000,
                 overlap_ms: 20,
+                reminder_ms: 0,
             };
             let started = Instant::now();
             let clean = stream::clean(&mut model, working, working, timing, &source)?;
@@ -183,6 +184,7 @@ fn run(cli: &Cli) -> Result<()> {
                         hop_ms: args.hop.context("--hop is required")?,
                         lookahead_ms: args.lookahead,
                         overlap_ms: 5,
+                        reminder_ms: 160,
                     }
                     .validate()?,
                 ),

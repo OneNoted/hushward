@@ -1,0 +1,315 @@
+namespace hushward.view;
+
+const WIDTH: f64 = 380.0;
+const HEIGHT: f64 = 216.0;
+const EDGE: f64 = 20.0;
+const TRACK_TOP: f64 = 92.0;
+const MODE_TOP: f64 = 120.0;
+const MODE_HEIGHT: f64 = 40.0;
+const SWITCH_LEFT: f64 = 318.0;
+
+const BACKGROUND: u32 = 0x161719;
+const PANEL: u32 = 0x26282C;
+const RAISED: u32 = 0x3C4046;
+const ACCENT: u32 = 0xE7B75F;
+const INK: u32 = 0xF1EEE8;
+const MUTED: u32 = 0x9B9EA5;
+const WARNING: u32 = 0xE98A6B;
+const WHITE: u32 = 0xFFFFFF;
+
+const REFERENCES: u64 = 8;
+const PLUGIN: u64 = 16;
+const WINDOW: u64 = 24;
+const FRAME: u64 = 32;
+const DRAGGING: u64 = 40;
+const SCALE: u64 = 48;
+const BEAT: u64 = 56;
+const RECT: u64 = 64;
+const PAINT: u64 = 88;
+const INFO: u64 = 168;
+const CLASS_NAME: u64 = 216;
+const TEXT: u64 = 288;
+const BITS: u64 = 576;
+const FACE: u64 = 584;
+const CLASS: u64 = 640;
+const TABLE: u64 = 728;
+const WORDS: u64 = 112;
+
+const VIEW: hushward.raw.Id = hushward.raw.Id { a: 0x5BC32507, b: 0xD06049EA, c: 0xA6151B52, d: 0x2B755B29 };
+
+pub extern service Procedure {
+    @c_symbol("hw_window_procedure") fn address() -> std.ffi.CFn<fn(u64, u32, u64, i64) -> i64>;
+}
+
+pub fn create(plugin: u64) -> u64 needs { std.Unsafe, hushward.engine.Engine, hushward.win.Win, hushward.tables.Symbols } {
+    if !std.os.windows() { return 0 }
+    let view = hushward.engine.Engine.allocate(WORDS)
+    hushward.tables.fill_view(view + TABLE)
+    hushward.raw.put_u64(view, view + TABLE)
+    hushward.raw.put_u32(view + REFERENCES, 1)
+    hushward.raw.put_u64(view + PLUGIN, plugin)
+    hushward.raw.put_f64(view + SCALE, hushward.win.Win.system_dpi().to_f64() / 96.0)
+    hushward.plugin.retain(plugin)
+    view
+}
+
+pub fn query(view: u64, iid: u64, out: u64) -> i32 needs { std.Unsafe, hushward.engine.Engine } {
+    let id = hushward.raw.get_id(iid)
+    if id == VIEW || id == hushward.plugin.UNKNOWN {
+        hushward.engine.Engine.count(view + REFERENCES, 1)
+        hushward.raw.put_u64(out, view)
+        hushward.plugin.OK
+    } else {
+        hushward.raw.put_u64(out, 0)
+        hushward.plugin.no_interface()
+    }
+}
+
+pub fn retain(view: u64) -> u32 needs { hushward.engine.Engine } {
+    hushward.engine.Engine.count(view + REFERENCES, 1)
+}
+
+pub fn release(view: u64) -> u32 needs { std.Unsafe, hushward.engine.Engine, hushward.win.Win } {
+    let left = hushward.engine.Engine.count(view + REFERENCES, -1)
+    if left == 0 {
+        detach(view)
+        let plugin = hushward.raw.get_u64(view + PLUGIN)
+        hushward.engine.Engine.free(view, WORDS)
+        hushward.plugin.release(plugin)
+    }
+    left
+}
+
+pub fn supported(kind: u64) -> i32 needs { std.Unsafe } {
+    let word = hushward.raw.get_u8(kind).to_u32() << 24u32 | hushward.raw.get_u8(kind + 1).to_u32() << 16u32
+        | hushward.raw.get_u8(kind + 2).to_u32() << 8u32 | hushward.raw.get_u8(kind + 3).to_u32()
+    if std.os.windows() && word == 0x48574E44 { hushward.plugin.OK } else { hushward.plugin.FALSE }
+}
+
+fn pixels(view: u64, length: f64) -> i32 needs { std.Unsafe } {
+    (length * hushward.raw.get_f64(view + SCALE) + 0.5).to_i32()
+}
+
+pub fn size(view: u64, out: u64) -> i32 needs { std.Unsafe } {
+    hushward.raw.put_i32(out, 0)
+    hushward.raw.put_i32(out + 4, 0)
+    hushward.raw.put_i32(out + 8, pixels(view, WIDTH))
+    hushward.raw.put_i32(out + 12, pixels(view, HEIGHT))
+    hushward.plugin.OK
+}
+
+pub fn set_frame(view: u64, frame: u64) -> i32 needs { std.Unsafe } {
+    hushward.raw.put_u64(view + FRAME, frame)
+    hushward.plugin.OK
+}
+
+pub fn attach(view: u64, parent: u64) -> i32 needs { std.Unsafe, hushward.win.Win, Procedure } {
+    if parent == 0 || hushward.raw.get_u64(view + WINDOW) != 0 { return hushward.plugin.FALSE }
+    let instance = hushward.win.Win.module(0)
+    let name = view + CLASS_NAME
+    hushward.raw.put_wide(name, 32, "Hushward$view")
+    let class = view + CLASS
+    hushward.raw.put_u32(class, 80)
+    hushward.raw.put_u32(class + 4, 3)
+    hushward.raw.put_u64(class + 8, Procedure.address().raw())
+    hushward.raw.put_u64(class + 16, 0)
+    hushward.raw.put_u64(class + 24, instance)
+    hushward.raw.put_u64(class + 32, 0)
+    hushward.raw.put_u64(class + 40, hushward.win.Win.load_cursor(0, 32512))
+    hushward.raw.put_u64(class + 48, 0)
+    hushward.raw.put_u64(class + 56, 0)
+    hushward.raw.put_u64(class + 64, name)
+    hushward.raw.put_u64(class + 72, 0)
+    if hushward.win.Win.register_class(class) == 0u16 { return hushward.plugin.FALSE }
+    let window = hushward.win.Win.create_window(0, name, 0, 0x54000000, 0, 0, pixels(view, WIDTH), pixels(view, HEIGHT), parent, 0, instance, 0)
+    if window == 0 {
+        let _ = hushward.win.Win.unregister_class(name, instance)
+        return hushward.plugin.FALSE
+    }
+    hushward.raw.put_u64(view + WINDOW, window)
+    let _ = hushward.win.Win.set_data(window, -21, view)
+    let _ = hushward.win.Win.set_timer(window, 1, 100, 0)
+    hushward.plugin.OK
+}
+
+pub fn detach(view: u64) -> i32 needs { std.Unsafe, hushward.win.Win } {
+    let window = hushward.raw.get_u64(view + WINDOW)
+    if window != 0 {
+        hushward.raw.put_u64(view + WINDOW, 0)
+        let _ = hushward.win.Win.set_data(window, -21, 0)
+        let _ = hushward.win.Win.destroy_window(window)
+        let _ = hushward.win.Win.unregister_class(view + CLASS_NAME, hushward.win.Win.module(0))
+    }
+    hushward.plugin.OK
+}
+
+fn text(view: u64, context: u64, words: str, x: f64, y: f64, width: f64, size: f64, weight: i32, color: u32, align: u32) needs { std.Unsafe, hushward.win.Win } {
+    hushward.raw.put_wide(view + FACE, 24, "Segoe UI")
+    let font = hushward.win.Win.create_font(-pixels(view, size), 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, 5, 0, view + FACE)
+    let before = hushward.win.Win.select(context, font)
+    let _ = hushward.win.Win.text_color(context, (color & 255) << 16u32 | color & 0xFF00 | color >> 16u32)
+    let rect = view + RECT
+    hushward.raw.put_i32(rect, pixels(view, x))
+    hushward.raw.put_i32(rect + 4, pixels(view, y))
+    hushward.raw.put_i32(rect + 8, pixels(view, x + width))
+    hushward.raw.put_i32(rect + 12, pixels(view, y + size * 1.6))
+    hushward.raw.put_wide(view + TEXT, 128, words)
+    let _ = hushward.win.Win.draw_text(context, view + TEXT, -1, rect, 0x8824 | align)
+    let _ = hushward.win.Win.select(context, before)
+    let _ = hushward.win.Win.delete(font)
+}
+
+fn value(view: u64, id: u32) -> f64 needs { std.Unsafe } {
+    hushward.plugin.get_value(hushward.raw.get_u64(view + PLUGIN), id)
+}
+
+fn message(view: u64, off: bool) -> (str, u32) needs { std.Unsafe } {
+    let status = hushward.raw.get_u64(view + PLUGIN) + hushward.plugin.STATUS
+    let state = hushward.raw.get_u32(status)
+    let running = hushward.raw.get_u64(view + BEAT) & 255 < 8
+    if !running { return ("Waiting for audio", MUTED) }
+    if state == 2 { return ("Needs an NVIDIA RTX card. Audio is unchanged.", WARNING) }
+    if off { return ("Off. Audio is unchanged.", MUTED) }
+    if state == 0 { return ("Getting ready. The first time downloads 39 MB.", ACCENT) }
+    if state == 3 { return ("Adjusting to your GPU", ACCENT) }
+    let used = (hushward.raw.get_u32(status + 12) + 500) / 1000
+    let limit: u32 = if value(view, hushward.plugin.FAST) >= 0.5 { 20 } else { 40 }
+    let gaps = hushward.raw.get_u32(status + 16)
+    if gaps == 0 {
+        ("Cleaning. GPU $used of $limit ms.", ACCENT)
+    } else {
+        ("Cleaning. GPU $used of $limit ms, $gaps gaps.", WARNING)
+    }
+}
+
+fn paint(view: u64, window: u64) needs { std.Unsafe, hushward.engine.Engine, hushward.win.Win } {
+    let target = hushward.win.Win.begin_paint(window, view + PAINT)
+    let scale = hushward.raw.get_f64(view + SCALE)
+    let width = pixels(view, WIDTH)
+    let height = pixels(view, HEIGHT)
+    let context = hushward.win.Win.create_context(target)
+    let info = view + INFO
+    hushward.raw.put_u32(info, 40)
+    hushward.raw.put_i32(info + 4, width)
+    hushward.raw.put_i32(info + 8, -height)
+    hushward.raw.put_u32(info + 12, 0x200001)
+    hushward.raw.put_u32(info + 16, 0)
+    hushward.raw.put_u64(view + BITS, 0)
+    let bitmap = hushward.win.Win.create_bitmap(context, info, 0, view + BITS, 0, 0)
+    let bits = hushward.raw.get_u64(view + BITS)
+    if bitmap != 0 && bits != 0 {
+        let before = hushward.win.Win.select(context, bitmap)
+        draw(view, context, hushward.canvas.Canvas { bits, width, height, scale })
+        let _ = hushward.win.Win.blit(target, 0, 0, width, height, context, 0, 0, 0xCC0020)
+        let _ = hushward.win.Win.select(context, before)
+    }
+    if bitmap != 0 { let _ = hushward.win.Win.delete(bitmap) }
+    let _ = hushward.win.Win.delete_context(context)
+    let _ = hushward.win.Win.end_paint(window, view + PAINT)
+}
+
+fn draw(view: u64, context: u64, c: hushward.canvas.Canvas) needs { std.Unsafe, hushward.engine.Engine, hushward.win.Win } {
+    let off = value(view, hushward.plugin.BYPASS) >= 0.5
+    let strength = value(view, hushward.plugin.STRENGTH)
+    let fast = value(view, hushward.plugin.FAST) >= 0.5
+    let live = if off { MUTED } else { ACCENT }
+    let inner = WIDTH - EDGE * 2.0
+    let (words, tone) = message(view, off)
+
+    c.clear(BACKGROUND)
+    c.shape(SWITCH_LEFT, 18.0, 42.0, 24.0, 12.0, if off { RAISED } else { ACCENT })
+    c.shape(if off { SWITCH_LEFT + 3.0 } else { SWITCH_LEFT + 21.0 }, 21.0, 18.0, 18.0, 9.0, if off { MUTED } else { BACKGROUND })
+    c.shape(EDGE, TRACK_TOP, inner, 4.0, 2.0, RAISED)
+    c.shape(EDGE, TRACK_TOP, 8.0 + (inner - 16.0) * strength, 4.0, 2.0, live)
+    c.shape(EDGE + (inner - 16.0) * strength, TRACK_TOP - 6.0, 16.0, 16.0, 8.0, INK)
+    c.shape(EDGE, MODE_TOP, inner, MODE_HEIGHT, 8.0, PANEL)
+    c.shape(if fast { EDGE + inner / 2.0 + 1.0 } else { EDGE + 3.0 }, MODE_TOP + 3.0, inner / 2.0 - 4.0, MODE_HEIGHT - 6.0, 6.0, RAISED)
+    c.shape(EDGE, 184.0, 8.0, 8.0, 4.0, tone)
+
+    let _ = hushward.win.Win.background_mode(context, 1)
+    let plugin = hushward.raw.get_u64(view + PLUGIN)
+    let percent = (strength * 100.0 + 0.5).to_u32()
+    let best = hushward.plugin.delay(plugin, 0)
+    let quick = hushward.plugin.delay(plugin, 1)
+    text(view, context, "Hushward", EDGE, 16.0, 200.0, 18.0, 600, INK, 0)
+    text(view, context, "Strength", EDGE, 60.0, 200.0, 13.0, 400, MUTED, 0)
+    text(view, context, "$percent%", 260.0, 60.0, 100.0, 13.0, 600, INK, 2)
+    text(view, context, "Best quality, $best ms", EDGE, MODE_TOP + 9.0, inner / 2.0, 13.0, if fast { 400 } else { 600 }, if fast { MUTED } else { INK }, 1)
+    text(view, context, "Low delay, $quick ms", EDGE + inner / 2.0, MODE_TOP + 9.0, inner / 2.0, 13.0, if fast { 600 } else { 400 }, if fast { INK } else { MUTED }, 1)
+    text(view, context, words, EDGE + 16.0, 177.0, inner - 16.0, 13.0, 400, if tone == WARNING { WARNING } else { MUTED }, 0)
+}
+
+fn slide(view: u64, x: f64) needs { std.Unsafe, hushward.raw.Host } {
+    let share = (x - EDGE - 8.0) / (WIDTH - EDGE * 2.0 - 16.0)
+    let clean = std.f64.min(std.f64.max(share, 0.0), 1.0)
+    hushward.plugin.change(hushward.raw.get_u64(view + PLUGIN), hushward.plugin.STRENGTH, (clean * 100.0 + 0.5).to_u32().to_f64() / 100.0)
+}
+
+fn press(view: u64, window: u64, x: f64, y: f64) needs { std.Unsafe, hushward.raw.Host, hushward.win.Win } {
+    let plugin = hushward.raw.get_u64(view + PLUGIN)
+    if y < 52.0 && x >= SWITCH_LEFT - 8.0 {
+        hushward.plugin.tap(plugin, hushward.plugin.BYPASS, if value(view, hushward.plugin.BYPASS) >= 0.5 { 0.0 } else { 1.0 })
+    } else if y >= TRACK_TOP - 16.0 && y < TRACK_TOP + 20.0 {
+        let _ = hushward.win.Win.set_capture(window)
+        hushward.raw.put_u64(view + DRAGGING, 1)
+        hushward.plugin.begin(plugin, hushward.plugin.STRENGTH)
+        slide(view, x)
+    } else if y >= MODE_TOP && y < MODE_TOP + MODE_HEIGHT && x >= EDGE && x < WIDTH - EDGE {
+        let wanted = if x >= WIDTH / 2.0 { 1.0 } else { 0.0 }
+        if wanted != value(view, hushward.plugin.FAST) { hushward.plugin.tap(plugin, hushward.plugin.FAST, wanted) }
+    }
+}
+
+fn finish(view: u64) needs { std.Unsafe, hushward.raw.Host } {
+    if hushward.raw.get_u64(view + DRAGGING) != 0 {
+        hushward.raw.put_u64(view + DRAGGING, 0)
+        hushward.plugin.end(hushward.raw.get_u64(view + PLUGIN), hushward.plugin.STRENGTH)
+    }
+}
+
+fn tick(view: u64) needs { std.Unsafe } {
+    let beat = hushward.raw.get_u32(hushward.raw.get_u64(view + PLUGIN) + hushward.plugin.STATUS + 20).to_u64()
+    let known = hushward.raw.get_u64(view + BEAT)
+    let quiet = if known >> 8u32 == beat { std.num.min((known & 255) + 1, 200) } else { 0 }
+    hushward.raw.put_u64(view + BEAT, beat << 8u32 | quiet)
+}
+
+fn coordinate(l: i64, shift: i64) -> f64 {
+    let word = l >> shift & 65535
+    if word >= 32768 { (word - 65536).to_f64() } else { word.to_f64() }
+}
+
+pub fn receive(window: u64, message: u32, w: u64, l: i64) -> i64 needs { std.Unsafe, hushward.raw.Host, hushward.engine.Engine, hushward.win.Win } {
+    let view = hushward.win.Win.get_data(window, -21)
+    if view == 0 { return hushward.win.Win.default_procedure(window, message, w, l) }
+    let scale = hushward.raw.get_f64(view + SCALE)
+    let x = coordinate(l, 0) / scale
+    let y = coordinate(l, 16) / scale
+    if message == 15 {
+        paint(view, window)
+        return 0
+    }
+    if message == 20 { return 1 }
+    if message == 275 {
+        tick(view)
+    } else if message == 513 || message == 515 {
+        press(view, window, x, y)
+    } else if message == 512 && hushward.raw.get_u64(view + DRAGGING) != 0 {
+        slide(view, x)
+    } else if message == 514 {
+        finish(view)
+        let _ = hushward.win.Win.release_capture()
+    } else if message == 533 {
+        finish(view)
+    } else {
+        return hushward.win.Win.default_procedure(window, message, w, l)
+    }
+    let _ = hushward.win.Win.invalidate(window, 0, 0)
+    0
+}
+
+@target(os: "windows")
+@c_fn("hw_window_procedure")
+pub fn window_procedure(window: u64, message: u32, w: u64, l: i64) -> i64 {
+    provide { std.Unsafe, hushward.raw.Host, hushward.engine.Engine, hushward.win.Win } { receive(window, message, w, l) }
+}

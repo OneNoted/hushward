@@ -53,6 +53,7 @@ impl Mode {
             },
             lookahead_ms: 20,
             overlap_ms: 5,
+            reminder_ms: 160,
         }
     }
 
@@ -65,8 +66,8 @@ impl Mode {
 
     fn presets(self) -> &'static [(u32, usize)] {
         match self {
-            Self::Normal => &[(48000, 500), (24000, 500), (16000, 500), (16000, 260)],
-            Self::Fast => &[(24000, 500), (16000, 500), (16000, 260)],
+            Self::Normal => &[(48000, 500), (24000, 500), (16000, 500), (16000, 400)],
+            Self::Fast => &[(24000, 500), (16000, 500), (16000, 400)],
         }
     }
 }

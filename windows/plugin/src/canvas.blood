@@ -1,0 +1,46 @@
+namespace hushward.canvas;
+
+@derive(Copy)
+pub struct Canvas { pub bits: u64, pub width: i32, pub height: i32, pub scale: f64 }
+
+fn mix(from: u32, to: u32, amount: u32) -> u32 {
+    (from * (256 - amount) + to * amount) >> 8u32
+}
+
+fn blend(at: u64, color: u32, amount: u32) needs { std.Unsafe } {
+    let old = hushward.raw.get_u32(at)
+    let red = mix(old >> 16u32 & 255, color >> 16u32 & 255, amount)
+    let green = mix(old >> 8u32 & 255, color >> 8u32 & 255, amount)
+    let blue = mix(old & 255, color & 255, amount)
+    hushward.raw.put_u32(at, red << 16u32 | green << 8u32 | blue)
+}
+
+pub fn Canvas.clear(c: Canvas, color: u32) needs { std.Unsafe } {
+    for i in 0..(c.width * c.height).to_u64() { hushward.raw.put_u32(c.bits + i * 4, color) }
+}
+
+pub fn Canvas.shape(c: Canvas, x: f64, y: f64, width: f64, height: f64, radius: f64, color: u32) needs { std.Unsafe } {
+    let half_width = width * c.scale / 2.0
+    let half_height = height * c.scale / 2.0
+    let round = std.f64.min(radius * c.scale, std.f64.min(half_width, half_height))
+    let center_x = x * c.scale + half_width
+    let center_y = y * c.scale + half_height
+    let left = std.num.max((center_x - half_width).to_i32() - 1, 0)
+    let right = std.num.min((center_x + half_width).to_i32() + 2, c.width)
+    let top = std.num.max((center_y - half_height).to_i32() - 1, 0)
+    let bottom = std.num.min((center_y + half_height).to_i32() + 2, c.height)
+    for row in top..bottom {
+        for column in left..right {
+            let dx = std.f64.abs(column.to_f64() + 0.5 - center_x) - half_width + round
+            let dy = std.f64.abs(row.to_f64() + 0.5 - center_y) - half_height + round
+            let outside_x = std.f64.max(dx, 0.0)
+            let outside_y = std.f64.max(dy, 0.0)
+            let distance = std.f64.sqrt(outside_x * outside_x + outside_y * outside_y) + std.f64.min(std.f64.max(dx, dy), 0.0) - round
+            let cover = 0.5 - distance
+            if cover > 0.0 {
+                let amount = (std.f64.min(cover, 1.0) * 256.0).to_u32()
+                blend(c.bits + (row * c.width + column).to_u64() * 4, color, amount)
+            }
+        }
+    }
+}

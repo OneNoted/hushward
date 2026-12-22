@@ -52,6 +52,21 @@ pub extern service Symbols {
     @c_symbol("hw_controller_set_value") fn controller_set_value() -> std.ffi.CFn<fn(u64) -> u64>;
     @c_symbol("hw_controller_set_handler") fn controller_set_handler() -> std.ffi.CFn<fn(u64) -> u64>;
     @c_symbol("hw_controller_view") fn controller_view() -> std.ffi.CFn<fn(u64) -> u64>;
+    @c_symbol("hw_view_query") fn view_query() -> std.ffi.CFn<fn(u64) -> u64>;
+    @c_symbol("hw_view_retain") fn view_retain() -> std.ffi.CFn<fn(u64) -> u64>;
+    @c_symbol("hw_view_release") fn view_release() -> std.ffi.CFn<fn(u64) -> u64>;
+    @c_symbol("hw_view_supported") fn view_supported() -> std.ffi.CFn<fn(u64) -> u64>;
+    @c_symbol("hw_view_attached") fn view_attached() -> std.ffi.CFn<fn(u64) -> u64>;
+    @c_symbol("hw_view_removed") fn view_removed() -> std.ffi.CFn<fn(u64) -> u64>;
+    @c_symbol("hw_view_wheel") fn view_wheel() -> std.ffi.CFn<fn(u64) -> u64>;
+    @c_symbol("hw_view_key_down") fn view_key_down() -> std.ffi.CFn<fn(u64) -> u64>;
+    @c_symbol("hw_view_key_up") fn view_key_up() -> std.ffi.CFn<fn(u64) -> u64>;
+    @c_symbol("hw_view_size") fn view_size() -> std.ffi.CFn<fn(u64) -> u64>;
+    @c_symbol("hw_view_resized") fn view_resized() -> std.ffi.CFn<fn(u64) -> u64>;
+    @c_symbol("hw_view_focus") fn view_focus() -> std.ffi.CFn<fn(u64) -> u64>;
+    @c_symbol("hw_view_frame") fn view_frame() -> std.ffi.CFn<fn(u64) -> u64>;
+    @c_symbol("hw_view_resizable") fn view_resizable() -> std.ffi.CFn<fn(u64) -> u64>;
+    @c_symbol("hw_view_constrain") fn view_constrain() -> std.ffi.CFn<fn(u64) -> u64>;
 }
 
 @c_fn("hw_factory_query")
@@ -277,7 +292,9 @@ pub fn controller_set_handler(this: u64, handler: u64) -> i32 {
 }
 
 @c_fn("hw_controller_view")
-pub fn controller_view(this: u64, name: u64) -> u64 { 0u64 }
+pub fn controller_view(this: u64, name: u64) -> u64 {
+    provide { std.Unsafe, hushward.engine.Engine, hushward.win.Win, Symbols } { hushward.view.create(this - 16) }
+}
 
 pub fn fill_factory(at: u64) needs { std.Unsafe, Symbols } {
     hushward.raw.put_u64(at + 0, Symbols.factory_query().raw())
@@ -340,4 +357,97 @@ pub fn fill_controller(at: u64) needs { std.Unsafe, Symbols } {
     hushward.raw.put_u64(at + 120, Symbols.controller_set_value().raw())
     hushward.raw.put_u64(at + 128, Symbols.controller_set_handler().raw())
     hushward.raw.put_u64(at + 136, Symbols.controller_view().raw())
+}
+
+@c_fn("hw_view_query")
+pub fn view_query(this: u64, iid: u64, out: u64) -> i32 {
+    provide { std.Unsafe, hushward.engine.Engine, hushward.win.Win } { hushward.view.query(this, iid, out) }
+}
+
+@c_fn("hw_view_retain")
+pub fn view_retain(this: u64) -> u32 {
+    provide { std.Unsafe, hushward.engine.Engine, hushward.win.Win } { hushward.view.retain(this) }
+}
+
+@c_fn("hw_view_release")
+pub fn view_release(this: u64) -> u32 {
+    provide { std.Unsafe, hushward.engine.Engine, hushward.win.Win } { hushward.view.release(this) }
+}
+
+@c_fn("hw_view_supported")
+pub fn view_supported(this: u64, kind: u64) -> i32 {
+    provide { std.Unsafe, hushward.engine.Engine, hushward.win.Win } { hushward.view.supported(kind) }
+}
+
+@c_fn("hw_view_attached")
+pub fn view_attached(this: u64, parent: u64, kind: u64) -> i32 {
+    provide { std.Unsafe, hushward.engine.Engine, hushward.win.Win, hushward.view.Procedure } { hushward.view.attach(this, parent) }
+}
+
+@c_fn("hw_view_removed")
+pub fn view_removed(this: u64) -> i32 {
+    provide { std.Unsafe, hushward.engine.Engine, hushward.win.Win } { hushward.view.detach(this) }
+}
+
+@c_fn("hw_view_wheel")
+pub fn view_wheel(this: u64, distance: f32) -> i32 {
+    hushward.plugin.FALSE
+}
+
+@c_fn("hw_view_key_down")
+pub fn view_key_down(this: u64, key: u16, code: i16, modifiers: i16) -> i32 {
+    hushward.plugin.FALSE
+}
+
+@c_fn("hw_view_key_up")
+pub fn view_key_up(this: u64, key: u16, code: i16, modifiers: i16) -> i32 {
+    hushward.plugin.FALSE
+}
+
+@c_fn("hw_view_size")
+pub fn view_size(this: u64, out: u64) -> i32 {
+    provide { std.Unsafe, hushward.engine.Engine, hushward.win.Win } { hushward.view.size(this, out) }
+}
+
+@c_fn("hw_view_resized")
+pub fn view_resized(this: u64, rect: u64) -> i32 {
+    hushward.plugin.OK
+}
+
+@c_fn("hw_view_focus")
+pub fn view_focus(this: u64, state: u8) -> i32 {
+    hushward.plugin.OK
+}
+
+@c_fn("hw_view_frame")
+pub fn view_frame(this: u64, frame: u64) -> i32 {
+    provide { std.Unsafe, hushward.engine.Engine, hushward.win.Win } { hushward.view.set_frame(this, frame) }
+}
+
+@c_fn("hw_view_resizable")
+pub fn view_resizable(this: u64) -> i32 {
+    hushward.plugin.FALSE
+}
+
+@c_fn("hw_view_constrain")
+pub fn view_constrain(this: u64, rect: u64) -> i32 {
+    provide { std.Unsafe, hushward.engine.Engine, hushward.win.Win } { hushward.view.size(this, rect) }
+}
+
+pub fn fill_view(at: u64) needs { std.Unsafe, Symbols } {
+    hushward.raw.put_u64(at + 0, Symbols.view_query().raw())
+    hushward.raw.put_u64(at + 8, Symbols.view_retain().raw())
+    hushward.raw.put_u64(at + 16, Symbols.view_release().raw())
+    hushward.raw.put_u64(at + 24, Symbols.view_supported().raw())
+    hushward.raw.put_u64(at + 32, Symbols.view_attached().raw())
+    hushward.raw.put_u64(at + 40, Symbols.view_removed().raw())
+    hushward.raw.put_u64(at + 48, Symbols.view_wheel().raw())
+    hushward.raw.put_u64(at + 56, Symbols.view_key_down().raw())
+    hushward.raw.put_u64(at + 64, Symbols.view_key_up().raw())
+    hushward.raw.put_u64(at + 72, Symbols.view_size().raw())
+    hushward.raw.put_u64(at + 80, Symbols.view_resized().raw())
+    hushward.raw.put_u64(at + 88, Symbols.view_focus().raw())
+    hushward.raw.put_u64(at + 96, Symbols.view_frame().raw())
+    hushward.raw.put_u64(at + 104, Symbols.view_resizable().raw())
+    hushward.raw.put_u64(at + 112, Symbols.view_constrain().raw())
 }
