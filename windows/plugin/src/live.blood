@@ -1,0 +1,113 @@
+namespace hushward.live
+
+const MODEL_RATE: u64 = 16000
+const BAND: u64 = 20
+const SILENCE: f32 = 0.0005
+
+priv fn energy(bins: [hushward.model.Bin]) -> f32 {
+    let sum: f32 = 0.0
+    for bin in bins { sum += bin.re * bin.re + bin.im * bin.im }
+    sum
+}
+
+priv fn scale(mut bins: [hushward.model.Bin], by: f32) {
+    for i in 0..bins.len() { bins[i] = hushward.model.Bin { re: bins[i].re * by, im: bins[i].im * by } }
+}
+
+priv fn blend(dry: [hushward.model.Bin], wet: [hushward.model.Bin], level: f32, mut out: [hushward.model.Bin])
+    requires dry.len() == out.len() && wet.len() <= dry.len()
+{
+    let covered = wet.len()
+    let _ = std.slice.copy_from(mut out[..covered], wet)
+    scale(mut out[..covered], 1.0 / level)
+    for band in 0..(covered + BAND - 1) / BAND {
+        let from = band * BAND
+        let to = std.num.min(from + BAND, covered)
+        let made = energy(out[from..to])
+        let given = energy(dry[from..to])
+        if made > given { scale(mut out[from..to], (given / made).sqrt()) }
+    }
+    if covered < out.len() {
+        let from = covered * 6 / 10
+        let to = covered * 95 / 100
+        let given = energy(dry[from..to])
+        let gain = if given > 0.0 { (energy(out[from..to]) / given).sqrt().min(1.0) } else { 0.0 }
+        let _ = std.slice.copy_from(mut out[covered..], dry[covered..])
+        scale(mut out[covered..], gain)
+    }
+}
+
+pub struct Live {
+    priv model: hushward.model.Model
+    priv spectrum: hushward.spectrum.Spectrum
+    priv window: Vec<f32>
+    priv sum: Vec<f32>
+    priv weight: Vec<f32>
+    priv dry: Vec<hushward.model.Bin>
+    priv mixed: Vec<hushward.model.Bin>
+    priv given: Vec<hushward.model.Bin>
+    priv made: Vec<hushward.model.Bin>
+    priv level: f32
+}
+
+pub fn Live.load(weights: hushward.weights.Weights, layers: u64, rate: u32) -> Live fails { hushward.weights.Error } {
+    let spectrum = hushward.spectrum.Spectrum.new(rate)
+    let size = spectrum.size()
+    let bins = spectrum.bins()
+    let covered = std.num.min(bins, MODEL_RATE / 50 + 1)
+    Live {
+        model: hushward.model.Model.load(weights, layers, covered)?,
+        window: Vec.filled(size, 0.0),
+        sum: Vec.filled(size, 0.0),
+        weight: Vec.filled(size, 0.0),
+        dry: Vec.filled(bins, hushward.model.Bin {}),
+        mixed: Vec.filled(bins, hushward.model.Bin {}),
+        given: Vec.filled(covered, hushward.model.Bin {}),
+        made: Vec.filled(covered, hushward.model.Bin {}),
+        level: (covered - 1).to_f32() / (bins - 1).to_f32(),
+        spectrum: move spectrum,
+    }
+}
+
+pub fn Live.hop(live: Live) -> u64 { live.window.len() / 2 }
+
+priv fn is_silent(window: [f32]) -> bool {
+    let quarter = window.len() / 4
+    let from: u64 = 0
+    while from < window.len() {
+        let part = window[from..std.num.min(from + quarter, window.len())]
+        let sum: f32 = 0.0
+        for v in part { sum += v * v }
+        if sum >= SILENCE * SILENCE * part.len().to_f32() { return false }
+        from += quarter
+    }
+    true
+}
+
+priv fn slide(mut xs: [f32], hop: u64) { std.slice.copy_within(mut xs, 0, hop, xs.len() - hop) }
+
+pub fn Live.process(mut live: Live, input: [f32], rest: bool, mut out: [f32]) -> bool
+    requires input.len() == live.hop() && out.len() == live.hop()
+{
+    let hop = input.len()
+    slide(mut live.window, hop)
+    let _ = std.slice.copy_from(mut live.window[hop..], input)
+    let idle = rest || is_silent(live.window)
+    if idle {
+        std.slice.fill(mut live.mixed, hushward.model.Bin {})
+    } else {
+        live.spectrum.analyze(live.window, mut live.dry)
+        let covered = live.given.len()
+        let _ = std.slice.copy_from(mut live.given, live.dry.view_of()[..covered])
+        scale(mut live.given, live.level)
+        live.model.step(live.given, mut live.made)
+        blend(live.dry, live.made, live.level, mut live.mixed)
+    }
+    live.spectrum.synthesize(live.mixed, mut live.sum, mut live.weight)
+    for i in 0..hop { out[i] = if live.weight[i] > 1e-6 { live.sum[i] / live.weight[i] } else { 0.0 } }
+    slide(mut live.sum, hop)
+    slide(mut live.weight, hop)
+    std.slice.fill(mut live.sum[hop..], 0.0)
+    std.slice.fill(mut live.weight[hop..], 0.0)
+    idle
+}

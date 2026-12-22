@@ -1,0 +1,140 @@
+namespace hushward.fourier
+
+priv struct Line { re: Vec<f64>, im: Vec<f64> }
+
+priv fn new_line(size: u64) -> Line { Line { re: Vec.filled(size, 0.0), im: Vec.filled(size, 0.0) } }
+
+priv fn circle(steps: u64, count: u64) -> Line {
+    let line = new_line(count)
+    for i in 0..count {
+        let (sin, cos) = (std.f64.TAU * i.to_f64() / steps.to_f64()).sin_cos()
+        line.re[i] = cos
+        line.im[i] = -sin
+    }
+    line
+}
+
+priv fn factors(size: u64) -> Vec<u64> {
+    let found: Vec<u64> = []
+    let left = size
+    let factor: u64 = 2
+    while left > 1 {
+        if factor * factor > left { factor = left }
+        if left % factor == 0 {
+            found.push(factor)
+            left /= factor
+        } else {
+            factor += 1
+        }
+    }
+    found
+}
+
+pub struct Fourier {
+    priv half: u64
+    priv radices: Vec<u64>
+    priv roots: Line
+    priv turns: Line
+    priv line: Line
+    priv spare: Line
+}
+
+pub fn Fourier.new(size: u64) -> Fourier requires size >= 2 && size % 2 == 0 {
+    let half = size / 2
+    Fourier {
+        half,
+        radices: factors(half),
+        roots: circle(half, half),
+        turns: circle(size, half + 1),
+        line: new_line(half),
+        spare: new_line(half),
+    }
+}
+
+priv fn add_turned(re: f64, im: f64, from_re: [f64], from_im: [f64], mut to_re: [f64], mut to_im: [f64])
+    requires from_re.len() == from_im.len() && from_re.len() == to_re.len() && from_re.len() == to_im.len()
+{
+    for i in 0..from_re.len() {
+        to_re[i] += from_re[i] * re - from_im[i] * im
+        to_im[i] += from_re[i] * im + from_im[i] * re
+    }
+}
+
+priv fn stage(roots: Line, radix: u64, done: u64, from_re: [f64], from_im: [f64], mut to_re: [f64], mut to_im: [f64]) {
+    let size = from_re.len()
+    let grown = done * radix
+    let count = size / grown
+    std.slice.fill(mut to_re, 0.0)
+    std.slice.fill(mut to_im, 0.0)
+    for k in 0..grown {
+        let to = k * count
+        for s in 0..radix {
+            let root = s * k % grown * count
+            let from = (k % done * radix + s) * count
+            add_turned(
+                roots.re[root], roots.im[root],
+                from_re[from..from + count], from_im[from..from + count],
+                mut to_re[to..to + count], mut to_im[to..to + count],
+            )
+        }
+    }
+}
+
+priv fn transform(radices: [u64], roots: Line, mut re: Vec<f64>, mut im: Vec<f64>, mut spare: Line) {
+    let done: u64 = 1
+    for radix in radices {
+        stage(roots, radix, done, re, im, mut spare.re, mut spare.im)
+        std.mem.swap(mut re, mut spare.re)
+        std.mem.swap(mut im, mut spare.im)
+        done *= radix
+    }
+}
+
+pub fn Fourier.forward(mut f: Fourier, time: [f64], mut out: [hushward.model.Bin])
+    requires time.len() == 2 * f.half && out.len() == f.half + 1
+{
+    for i in 0..f.half {
+        f.line.re[i] = time[2 * i]
+        f.line.im[i] = time[2 * i + 1]
+    }
+    transform(f.radices, f.roots, mut f.line.re, mut f.line.im, mut f.spare)
+    for k in 0..=f.half {
+        let a = k % f.half
+        let b = (f.half - k) % f.half
+        let even_re = f.line.re[a] + f.line.re[b]
+        let even_im = f.line.im[a] - f.line.im[b]
+        let odd_re = f.line.im[a] + f.line.im[b]
+        let odd_im = f.line.re[b] - f.line.re[a]
+        let cos = f.turns.re[k]
+        let sin = f.turns.im[k]
+        out[k] = hushward.model.Bin {
+            re: (0.5 * (even_re + odd_re * cos - odd_im * sin)).to_f32(),
+            im: (0.5 * (even_im + odd_re * sin + odd_im * cos)).to_f32(),
+        }
+    }
+    out[0].im = 0.0
+    out[f.half].im = 0.0
+}
+
+pub fn Fourier.inverse(mut f: Fourier, bins: [hushward.model.Bin], mut time: [f64])
+    requires time.len() == 2 * f.half && bins.len() == f.half + 1
+{
+    for k in 0..f.half {
+        let mirror = f.half - k
+        let a_im = if k == 0 { 0.0 } else { bins[k].im.to_f64() }
+        let b_im = if k == 0 { 0.0 } else { bins[mirror].im.to_f64() }
+        let even_re = bins[k].re.to_f64() + bins[mirror].re.to_f64()
+        let even_im = a_im - b_im
+        let gap_re = bins[k].re.to_f64() - bins[mirror].re.to_f64()
+        let gap_im = a_im + b_im
+        let cos = f.turns.re[k]
+        let sin = f.turns.im[k]
+        f.line.re[k] = even_re - (gap_im * cos - gap_re * sin)
+        f.line.im[k] = even_im + gap_re * cos + gap_im * sin
+    }
+    transform(f.radices, f.roots, mut f.line.im, mut f.line.re, mut f.spare)
+    for i in 0..f.half {
+        time[2 * i] = f.line.re[i]
+        time[2 * i + 1] = f.line.im[i]
+    }
+}
