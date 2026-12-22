@@ -17,7 +17,7 @@ test "unsupported rates pass audio through delayed" {
     provide { hushward.thread.Threads, std.sys.Clock.Live } {
         let input = hushward.signal.voice(11025, 0.5)
         let stream = Stream.open(11025, 64, .Best)
-        assert stream.status().state == hushward.worker.FAILED
+        assert stream.status().state == hushward.engine.FAILED
         let out = run(mut stream, input, 64, 1.0)
         stream.close()
         let delay = latency(11025, 64, .Best).to_u64()
@@ -32,7 +32,7 @@ priv fn check_timing(rate: u32, block: u32, mode: hushward.worker.Mode) needs { 
     let out = run(mut stream, input, block.to_u64(), 1.0)
     let status = stream.status()
     stream.close()
-    assert status.state == hushward.worker.READY && status.gaps == 0
+    assert status.state == hushward.engine.READY && status.gaps == 0
     let bytes = hushward.assets.load_model()?
     let live = hushward.live.Live.load(hushward.weights.Weights.parse(bytes)?, mode.layers()[0], rate)?
     let hop = live.hop()
@@ -79,7 +79,7 @@ test "no strength means the dry sound, delayed" {
         let input = hushward.signal.voice(48000, 0.24)
         let stream = Stream.open(48000, 512, .Light)
         let out = run(mut stream, input, 512, 0.0)
-        assert stream.status().state == hushward.worker.READY
+        assert stream.status().state == hushward.engine.READY
         stream.close()
         let delay = latency(48000, 512, .Light).to_u64()
         assert out.view_of()[delay..] == input.view_of()[..input.len() - delay]

@@ -19,5 +19,3 @@ void *hushward_call_item(void *(*method)(void *, int), void *object, int index) 
 int hushward_call_point(int (*method)(void *, int, int *, double *), void *object, int index, int *offset, double *value) {
     return method(object, index, offset, value);
 }
-
-unsigned hushward_count(unsigned *counter, int by) { return __atomic_add_fetch(counter, (unsigned)by, __ATOMIC_ACQ_REL); }

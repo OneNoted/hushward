@@ -1,0 +1,37 @@
+namespace hushward.plugin
+
+test "strength reads the number a host shows" {
+    assert Parameter.Strength.format(0.5) == "50"
+    assert Parameter.Strength.parse("50") == .Some(0.5)
+    assert Parameter.Strength.parse("7 %") == .Some(0.07)
+    assert Parameter.Strength.parse("250") == .Some(1.0)
+    assert Parameter.Strength.parse("99999999999999999999999") == .Some(1.0)
+    assert Parameter.Strength.parse("loud") is .None
+    assert Parameter.Strength.parse("") is .None
+}
+
+test "switches read on and off" {
+    for parameter in [Parameter.Light, Parameter.Bypass] {
+        assert parameter.format(1.0) == "On"
+        assert parameter.format(0.0) == "Off"
+        assert parameter.parse("On") == .Some(1.0)
+        assert parameter.parse("Off") == .Some(0.0)
+    }
+}
+
+test "values stay in range" {
+    let plugin = Plugin.new()
+    plugin.set(.Strength, 1.7)
+    assert plugin.value(.Strength) == 1.0
+    plugin.set(.Strength, -0.2)
+    assert plugin.value(.Strength) == 0.0
+    plugin.set(.Strength, std.f64.NAN)
+    assert plugin.value(.Strength) == 0.0
+    plugin.set(.Bypass, 0.7)
+    assert plugin.is_on(.Bypass) && plugin.value(.Bypass) == 1.0
+}
+
+test "every parameter keeps its id" {
+    for i in 0..PARAMETERS.len() { assert PARAMETERS[i].id().to_u64() == i }
+    assert Parameter.from_id(3) is .None
+}

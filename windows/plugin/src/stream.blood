@@ -8,10 +8,6 @@ pub fn latency(rate: u32, block: u32, mode: hushward.worker.Mode) -> u32 {
     (hushward.spectrum.window_size(rate) + mode.compute_ms() * rate.to_u64() / 1000).to_u32() + block
 }
 
-@repr(C)
-@derive(Copy, Eq, Show)
-pub struct Status { pub state: u32, pub micros: u32, pub gaps: u32, pub layers: u32 }
-
 priv struct Mixer {
     aligner: hushward.align.Aligner
     left: Vec<f32>
@@ -35,7 +31,7 @@ pub fn Stream.open(rate: u32, block: u32, mode: hushward.worker.Mode) -> Stream 
     } else {
         Option<hushward.thread.Thread>.None
     }
-    if thread.is_none() { link.with { l => l.state.store(hushward.worker.FAILED, .Release) } }
+    if thread.is_none() { link.with { l => l.state.store(hushward.engine.FAILED, .Release) } }
     Stream {
         link: move link,
         thread: move thread,
@@ -58,9 +54,9 @@ pub fn Stream.close(move s: Stream) needs { hushward.thread.Threads } {
     Shared.release(move link)
 }
 
-pub fn Stream.status(s: Stream) -> Status {
+pub fn Stream.status(s: Stream) -> hushward.engine.Status {
     s.link.with { l =>
-        Status {
+        hushward.engine.Status {
             state: l.state.load(.Acquire),
             micros: l.micros.load(.Relaxed),
             gaps: l.gaps.load(.Relaxed),
@@ -83,7 +79,7 @@ priv fn wait_for_model(link: hushward.worker.Link) needs { std.sys.Clock } {
     let deadline = std.sys.Clock.now() + LOAD_LIMIT_NS
     loop {
         let state = link.state.load(.Acquire)
-        if state != hushward.worker.LOADING && state != hushward.worker.RESTART { break }
+        if state != hushward.engine.LOADING && state != hushward.engine.RESTART { break }
         if std.sys.Clock.now() > deadline { break }
         std.sys.Clock.sleep(std.time.millis(1))
     }
@@ -94,10 +90,10 @@ priv fn Mixer.process(mut m: Mixer, link: hushward.worker.Link, mut left: [f32],
     link.offline.store(offline, .Release)
     link.idle.store(strength <= 0.0, .Relaxed)
     if offline { wait_for_model(link) }
-    if link.state.load(.Acquire) == hushward.worker.READY {
+    if link.state.load(.Acquire) == hushward.engine.READY {
         if m.aligner.start(m.position) { link.output.clear() }
         let pushed = link.input.push(frames, { i => if right.is_empty() { left[i] } else { (left[i] + right[i]) * 0.5 } })
-        if pushed < frames { link.state.store(hushward.worker.RESTART, .Release) }
+        if pushed < frames { link.state.store(hushward.engine.RESTART, .Release) }
         link.wake.release(1)
     } else {
         m.aligner.stop()
@@ -119,7 +115,7 @@ priv fn Mixer.process(mut m: Mixer, link: hushward.worker.Link, mut left: [f32],
 }
 
 priv fn Mixer.wait_for_audio(m: Mixer, link: hushward.worker.Link, position: u64) needs { std.sys.Clock } {
-    while m.aligner.is_starved(position, link.output) && link.state.load(.Acquire) == hushward.worker.READY {
+    while m.aligner.is_starved(position, link.output) && link.state.load(.Acquire) == hushward.engine.READY {
         std.sys.Clock.sleep(std.time.nanos(200_000))
     }
 }

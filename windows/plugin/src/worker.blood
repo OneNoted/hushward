@@ -1,10 +1,5 @@
 namespace hushward.worker
 
-pub const LOADING: u32 = 0
-pub const READY: u32 = 1
-pub const FAILED: u32 = 2
-pub const RESTART: u32 = 3
-
 @derive(Copy, Eq, Show)
 pub enum Mode { Best, Light }
 
@@ -27,7 +22,7 @@ pub struct Link {
 
 pub fn Link.new(capacity: u64) -> Link {
     Link {
-        state: Atomic.new(LOADING),
+        state: Atomic.new(hushward.engine.LOADING),
         stop: Atomic.new(false),
         offline: Atomic.new(false),
         idle: Atomic.new(false),
@@ -57,7 +52,7 @@ pub fn Worker.run(move worker: Worker) needs { std.sys.Fs, std.sys.Env, std.sys.
     let Worker { link, rate, mode } = move worker
     link.with { l =>
         let finished: Option<()> = try work(l, rate, mode)
-        if finished.is_none() { l.state.store(FAILED, .Release) }
+        if finished.is_none() { l.state.store(hushward.engine.FAILED, .Release) }
     }
     Shared.release(move link)
 }
@@ -72,10 +67,10 @@ priv fn work(link: Link, rate: u32, mode: Mode) needs { std.sys.Fs, std.sys.Env,
         let live = hushward.live.Live.load(weights, choices[choice], rate)?
         link.input.clear()
         link.layers.store(choices[choice].to_u32(), .Relaxed)
-        link.state.store(READY, .Release)
+        link.state.store(hushward.engine.READY, .Release)
         if is_too_slow(link, mut live, mode, choice + 1 < choices.len()) {
             choice += 1
-            link.state.store(RESTART, .Release)
+            link.state.store(hushward.engine.RESTART, .Release)
         }
     }
 }
@@ -85,7 +80,7 @@ priv fn is_too_slow(link: Link, mut live: hushward.live.Live, mode: Mode, spare:
     let raw = Vec.filled(hop, 0.0f32)
     let clean = Vec.filled(hop, 0.0f32)
     let late: f32 = 0.0
-    while !link.stop.load(.Acquire) && link.state.load(.Acquire) == READY {
+    while !link.stop.load(.Acquire) && link.state.load(.Acquire) == hushward.engine.READY {
         let offline = link.offline.load(.Acquire)
         let waiting = link.input.len()
         if !offline && waiting >= 4 * hop {

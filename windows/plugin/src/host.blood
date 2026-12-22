@@ -1,0 +1,134 @@
+namespace hushward.host
+
+@repr(C)
+@derive(Copy)
+pub struct HandlerMethods {
+    pub query: std.ffi.CFn<fn()>
+    pub retain: std.ffi.CFn<fn(std.ffi.Ptr<Handler>) -> u32>
+    pub release: std.ffi.CFn<fn(std.ffi.Ptr<Handler>) -> u32>
+    pub begin_edit: std.ffi.CFn<fn(std.ffi.Ptr<Handler>, u32) -> i32>
+    pub perform_edit: std.ffi.CFn<fn(std.ffi.Ptr<Handler>, u32, f64) -> i32>
+    pub end_edit: std.ffi.CFn<fn(std.ffi.Ptr<Handler>, u32) -> i32>
+    pub restart: std.ffi.CFn<fn(std.ffi.Ptr<Handler>, i32) -> i32>
+}
+
+@repr(C)
+@derive(Copy)
+pub struct Handler { pub methods: std.ffi.Ptr<HandlerMethods> }
+
+@repr(C)
+@derive(Copy)
+pub struct StreamMethods {
+    pub query: std.ffi.CFn<fn()>
+    pub retain: std.ffi.CFn<fn(std.ffi.Ptr<Stream>) -> u32>
+    pub release: std.ffi.CFn<fn(std.ffi.Ptr<Stream>) -> u32>
+    pub read: std.ffi.CFn<fn(std.ffi.Ptr<Stream>, std.ffi.MutPtr<Saved>, i32, std.ffi.MutPtr<i32>) -> i32>
+    pub write: std.ffi.CFn<fn(std.ffi.Ptr<Stream>, std.ffi.MutPtr<Saved>, i32, std.ffi.MutPtr<i32>) -> i32>
+}
+
+@repr(C)
+@derive(Copy)
+pub struct Stream { pub methods: std.ffi.Ptr<StreamMethods> }
+
+@repr(C)
+@derive(Copy)
+pub struct ChangesMethods {
+    pub query: std.ffi.CFn<fn()>
+    pub retain: std.ffi.CFn<fn(std.ffi.Ptr<Changes>) -> u32>
+    pub release: std.ffi.CFn<fn(std.ffi.Ptr<Changes>) -> u32>
+    pub count: std.ffi.CFn<fn(std.ffi.Ptr<Changes>) -> i32>
+    pub queue: std.ffi.CFn<fn(std.ffi.Ptr<Changes>, i32) -> std.ffi.Ptr<Queue>>
+}
+
+@repr(C)
+@derive(Copy)
+pub struct Changes { pub methods: std.ffi.Ptr<ChangesMethods> }
+
+@repr(C)
+@derive(Copy)
+pub struct QueueMethods {
+    pub query: std.ffi.CFn<fn()>
+    pub retain: std.ffi.CFn<fn(std.ffi.Ptr<Queue>) -> u32>
+    pub release: std.ffi.CFn<fn(std.ffi.Ptr<Queue>) -> u32>
+    pub parameter: std.ffi.CFn<fn(std.ffi.Ptr<Queue>) -> u32>
+    pub count: std.ffi.CFn<fn(std.ffi.Ptr<Queue>) -> i32>
+    pub point: std.ffi.CFn<fn(std.ffi.Ptr<Queue>, i32, std.ffi.MutPtr<i32>, std.ffi.MutPtr<f64>) -> i32>
+}
+
+@repr(C)
+@derive(Copy)
+pub struct Queue { pub methods: std.ffi.Ptr<QueueMethods> }
+
+@repr(C)
+@derive(Copy)
+pub struct Saved { pub magic: u32, pub values: [f32; 3] }
+
+pub extern service Host {
+    fn handler_count(method: std.ffi.CFn<fn(std.ffi.Ptr<Handler>) -> u32>, this: std.ffi.Ptr<Handler>) -> u32 = "hushward_call_unknown";
+    fn handler_edit(method: std.ffi.CFn<fn(std.ffi.Ptr<Handler>, u32) -> i32>, this: std.ffi.Ptr<Handler>, id: u32) -> i32 = "hushward_call_edit";
+    fn handler_perform(method: std.ffi.CFn<fn(std.ffi.Ptr<Handler>, u32, f64) -> i32>, this: std.ffi.Ptr<Handler>, id: u32, value: f64) -> i32 = "hushward_call_perform";
+    fn handler_restart(method: std.ffi.CFn<fn(std.ffi.Ptr<Handler>, i32) -> i32>, this: std.ffi.Ptr<Handler>, flags: i32) -> i32 = "hushward_call_restart";
+    fn stream_transfer(method: std.ffi.CFn<fn(std.ffi.Ptr<Stream>, std.ffi.MutPtr<Saved>, i32, std.ffi.MutPtr<i32>) -> i32>, this: std.ffi.Ptr<Stream>, mut saved: Saved, bytes: i32, mut done: i32) -> i32 = "hushward_call_stream";
+    fn changes_count(method: std.ffi.CFn<fn(std.ffi.Ptr<Changes>) -> i32>, this: std.ffi.Ptr<Changes>) -> i32 = "hushward_call_count";
+    fn changes_queue(method: std.ffi.CFn<fn(std.ffi.Ptr<Changes>, i32) -> std.ffi.Ptr<Queue>>, this: std.ffi.Ptr<Changes>, index: i32) -> Option<std.ffi.Ptr<Queue>> = "hushward_call_item";
+    fn queue_parameter(method: std.ffi.CFn<fn(std.ffi.Ptr<Queue>) -> u32>, this: std.ffi.Ptr<Queue>) -> u32 = "hushward_call_unknown";
+    fn queue_count(method: std.ffi.CFn<fn(std.ffi.Ptr<Queue>) -> i32>, this: std.ffi.Ptr<Queue>) -> i32 = "hushward_call_count";
+    fn queue_point(method: std.ffi.CFn<fn(std.ffi.Ptr<Queue>, i32, std.ffi.MutPtr<i32>, std.ffi.MutPtr<f64>) -> i32>, this: std.ffi.Ptr<Queue>, index: i32, mut offset: i32, mut value: f64) -> i32 = "hushward_call_point";
+}
+
+pub fn Handler.at(address: u64) -> Option<std.ffi.Ptr<Handler>> needs { std.Unsafe } {
+    if address == 0 { .None } else { .Some(std.ffi.Ptr.from_raw(address)) }
+}
+
+pub fn retain(handler: std.ffi.Ptr<Handler>) needs { std.Unsafe, Host } {
+    let _ = Host.handler_count(handler.read().methods.read().retain, handler)
+}
+
+pub fn release(handler: std.ffi.Ptr<Handler>) needs { std.Unsafe, Host } {
+    let _ = Host.handler_count(handler.read().methods.read().release, handler)
+}
+
+pub fn begin_edit(handler: std.ffi.Ptr<Handler>, id: u32) needs { std.Unsafe, Host } {
+    let _ = Host.handler_edit(handler.read().methods.read().begin_edit, handler, id)
+}
+
+pub fn perform_edit(handler: std.ffi.Ptr<Handler>, id: u32, value: f64) needs { std.Unsafe, Host } {
+    let _ = Host.handler_perform(handler.read().methods.read().perform_edit, handler, id, value)
+}
+
+pub fn end_edit(handler: std.ffi.Ptr<Handler>, id: u32) needs { std.Unsafe, Host } {
+    let _ = Host.handler_edit(handler.read().methods.read().end_edit, handler, id)
+}
+
+pub fn restart(handler: std.ffi.Ptr<Handler>, flags: i32) needs { std.Unsafe, Host } {
+    let _ = Host.handler_restart(handler.read().methods.read().restart, handler, flags)
+}
+
+pub fn save(stream: std.ffi.Ptr<Stream>, saved: Saved) -> bool needs { std.Unsafe, Host } {
+    let bytes = std.mem.size_of<Saved>().to_i32()
+    let source = saved
+    let done: i32 = 0
+    Host.stream_transfer(stream.read().methods.read().write, stream, mut source, bytes, mut done) == 0
+}
+
+pub fn load(stream: std.ffi.Ptr<Stream>) -> Option<Saved> needs { std.Unsafe, Host } {
+    let bytes = std.mem.size_of<Saved>().to_i32()
+    let saved = Saved { magic: 0, values: [0.0; 3] }
+    let done: i32 = 0
+    let result = Host.stream_transfer(stream.read().methods.read().read, stream, mut saved, bytes, mut done)
+    if result == 0 && done == bytes { .Some(saved) } else { .None }
+}
+
+pub fn each_change(changes: std.ffi.Ptr<Changes>, apply: |u32, f64| -> () from { apply }) needs { std.Unsafe, Host } {
+    let methods = changes.read().methods.read()
+    for index in 0..Host.changes_count(methods.count, changes) {
+        let .Some(queue) = Host.changes_queue(methods.queue, changes, index) else { continue }
+        let points = queue.read().methods.read()
+        let last = Host.queue_count(points.count, queue) - 1
+        let offset: i32 = 0
+        let value: f64 = 0.0
+        if last >= 0 && Host.queue_point(points.point, queue, last, mut offset, mut value) == 0 {
+            apply(Host.queue_parameter(points.parameter, queue), value)
+        }
+    }
+}

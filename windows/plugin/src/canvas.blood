@@ -1,53 +1,70 @@
-namespace hushward.canvas;
+namespace hushward.canvas
+
+pub struct Canvas {
+    pub pixels: Vec<u32>
+    pub width: i32
+    pub height: i32
+    pub scale: f64
+}
 
 @derive(Copy)
-pub struct Canvas { pub bits: u64, pub width: i32, pub height: i32, pub scale: f64 }
+pub struct Area { pub x: f64, pub y: f64, pub width: f64, pub height: f64 }
 
-fn mix(from: u32, to: u32, amount: u32) -> u32 {
-    (from * (256 - amount) + to * amount) >> 8u32
+pub fn Area.contains(area: Area, x: f64, y: f64) -> bool {
+    x >= area.x && x < area.x + area.width && y >= area.y && y < area.y + area.height
 }
 
-fn blend(at: u64, color: u32, amount: u32) needs { std.Unsafe } {
-    let old = hushward.raw.get_u32(at)
-    let red = mix(old >> 16u32 & 255, color >> 16u32 & 255, amount)
-    let green = mix(old >> 8u32 & 255, color >> 8u32 & 255, amount)
-    let blue = mix(old & 255, color & 255, amount)
-    hushward.raw.put_u32(at, red << 16u32 | green << 8u32 | blue)
+pub fn Area.inset(area: Area, by: f64) -> Area {
+    Area { x: area.x + by, y: area.y + by, width: area.width - by * 2.0, height: area.height - by * 2.0 }
 }
 
-pub fn Canvas.clear(c: Canvas, color: u32) needs { std.Unsafe } {
-    for i in 0..(c.width * c.height).to_u64() { hushward.raw.put_u32(c.bits + i * 4, color) }
+pub fn Canvas.new(width: f64, height: f64, scale: f64, color: u32) -> Canvas {
+    let columns = to_pixels(width, scale)
+    let rows = to_pixels(height, scale)
+    Canvas { pixels: Vec.filled((columns * rows).to_u64(), color), width: columns, height: rows, scale }
 }
 
-pub fn Canvas.shape(c: Canvas, x: f64, y: f64, width: f64, height: f64, radius: f64, color: u32) needs { std.Unsafe } {
-    let half_width = width * c.scale / 2.0
-    let half_height = height * c.scale / 2.0
-    let round = std.f64.min(radius * c.scale, std.f64.min(half_width, half_height))
-    let center_x = x * c.scale + half_width
-    let center_y = y * c.scale + half_height
+pub fn to_pixels(length: f64, scale: f64) -> i32 { (length * scale + 0.5).to_i32() }
+
+fn mix(from: u32, to: u32, shift: u32, amount: u32) -> u32 {
+    ((from >> shift & 255) * (256 - amount) + (to >> shift & 255) * amount) >> 8 << shift
+}
+
+fn Canvas.blend(mut canvas: Canvas, column: i32, row: i32, color: u32, amount: u32) {
+    let at = (row * canvas.width + column).to_u64()
+    let old = canvas.pixels[at]
+    canvas.pixels[at] = mix(old, color, 16, amount) | mix(old, color, 8, amount) | mix(old, color, 0, amount)
+}
+
+pub fn Canvas.fill(mut canvas: Canvas, area: Area, radius: f64, color: u32) {
+    let scale = canvas.scale
+    let half_width = area.width * scale / 2.0
+    let half_height = area.height * scale / 2.0
+    let round = std.f64.min(radius * scale, std.f64.min(half_width, half_height))
+    let center_x = area.x * scale + half_width
+    let center_y = area.y * scale + half_height
     let left = std.num.max((center_x - half_width).to_i32() - 1, 0)
-    let right = std.num.min((center_x + half_width).to_i32() + 2, c.width)
+    let right = std.num.min((center_x + half_width).to_i32() + 2, canvas.width)
     let top = std.num.max((center_y - half_height).to_i32() - 1, 0)
-    let bottom = std.num.min((center_y + half_height).to_i32() + 2, c.height)
+    let bottom = std.num.min((center_y + half_height).to_i32() + 2, canvas.height)
     for row in top..bottom {
         for column in left..right {
             let dx = std.f64.abs(column.to_f64() + 0.5 - center_x) - half_width + round
             let dy = std.f64.abs(row.to_f64() + 0.5 - center_y) - half_height + round
             let outside_x = std.f64.max(dx, 0.0)
             let outside_y = std.f64.max(dy, 0.0)
-            let distance = std.f64.sqrt(outside_x * outside_x + outside_y * outside_y) + std.f64.min(std.f64.max(dx, dy), 0.0) - round
-            let cover = 0.5 - distance
-            if cover > 0.0 {
-                let amount = (std.f64.min(cover, 1.0) * 256.0).to_u32()
-                blend(c.bits + (row * c.width + column).to_u64() * 4, color, amount)
-            }
+            let inside = std.f64.min(std.f64.max(dx, dy), 0.0)
+            let cover = 0.5 + round - inside - std.f64.sqrt(outside_x * outside_x + outside_y * outside_y)
+            if cover > 0.0 { canvas.blend(column, row, color, (std.f64.min(cover, 1.0) * 256.0).to_u32()) }
         }
     }
 }
 
-fn in_mark(x: f64, y: f64) -> bool {
-    let inside_arch = (x - 34.5) * (x - 34.5) + (y - 51.0) * (y - 51.0) <= 961.0
-    let inside_hole = (x - 34.5) * (x - 34.5) / 196.0 + (y - 51.0) * (y - 51.0) / 240.25 < 1.0
+fn in_letter(x: f64, y: f64) -> bool {
+    let across = x - 34.5
+    let down = y - 51.0
+    let inside_arch = across * across + down * down <= 961.0
+    let inside_hole = across * across / 196.0 + down * down / 240.25 < 1.0
     x >= 10.5 && x < 27.5 && y >= 20.0 && y < 80.0
         || x >= 27.5 && x < 34.5 && y >= 20.0 && y < 35.5
         || x >= 34.5 && y < 51.0 && inside_arch && !inside_hole
@@ -56,10 +73,10 @@ fn in_mark(x: f64, y: f64) -> bool {
 
 fn in_stop(x: f64, y: f64) -> bool { x >= 72.5 && x < 89.5 && y >= 63.0 && y < 80.0 }
 
-pub fn Canvas.mark(c: Canvas, x: f64, y: f64, size: f64, letter: u32, stop: u32) needs { std.Unsafe } {
-    let left = (x * c.scale).to_i32()
-    let top = (y * c.scale).to_i32()
-    let side = (size * c.scale + 0.5).to_i32()
+pub fn Canvas.mark(mut canvas: Canvas, x: f64, y: f64, size: f64, letter: u32, stop: u32) {
+    let left = (x * canvas.scale).to_i32()
+    let top = (y * canvas.scale).to_i32()
+    let side = to_pixels(size, canvas.scale)
     for row in 0..side {
         for column in 0..side {
             let letters: u32 = 0
@@ -67,13 +84,12 @@ pub fn Canvas.mark(c: Canvas, x: f64, y: f64, size: f64, letter: u32, stop: u32)
             for sample in 0..64i32 {
                 let u = (column.to_f64() + ((sample % 8).to_f64() + 0.5) / 8.0) * 100.0 / side.to_f64()
                 let v = (row.to_f64() + ((sample / 8).to_f64() + 0.5) / 8.0) * 100.0 / side.to_f64()
-                if in_mark(u, v) { letters += 1 }
+                if in_letter(u, v) { letters += 1 }
                 if in_stop(u, v) { stops += 1 }
             }
-            if letters + stops > 0 && left + column < c.width && top + row < c.height {
-                let at = c.bits + ((top + row) * c.width + left + column).to_u64() * 4
-                blend(at, letter, letters * 4)
-                blend(at, stop, stops * 4)
+            if letters + stops > 0 && left + column < canvas.width && top + row < canvas.height {
+                canvas.blend(left + column, top + row, letter, letters * 4)
+                canvas.blend(left + column, top + row, stop, stops * 4)
             }
         }
     }
