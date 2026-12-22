@@ -6,6 +6,8 @@ use crate::{
 use anyhow::Result;
 use std::time::{Duration, Instant};
 
+pub const HOST_RATE: u32 = 48000;
+
 pub struct Preset {
     pub rate: u32,
     pub timing: Timing,
@@ -18,6 +20,7 @@ const fn preset(rate: u32, context_ms: usize, hop_ms: usize) -> Preset {
             context_ms,
             hop_ms,
             lookahead_ms: 20,
+            overlap_ms: 5,
         },
     }
 }
@@ -31,8 +34,8 @@ pub const PRESETS: [Preset; 5] = [
 ];
 
 pub fn measure(model: &mut Model, rate: u32, timing: Timing) -> Result<Duration> {
-    let mut stream = Stream::new(rate, timing)?;
-    let hop: Vec<f32> = (0..timing.hop_ms * Spectrum::new(rate).hop / 5)
+    let mut stream = Stream::new(HOST_RATE, rate, timing)?;
+    let hop: Vec<f32> = (0..timing.hop_ms * Spectrum::new(HOST_RATE).hop / 5)
         .map(|i| 0.05 * (i as f32 * 0.06).sin())
         .collect();
     let mut out = Vec::new();

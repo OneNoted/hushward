@@ -4,12 +4,14 @@ use std::collections::VecDeque;
 
 const FRAME_MS: usize = 5;
 const TOKEN_FRAMES: usize = 4;
+const BAND_BINS: usize = 20;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Timing {
     pub context_ms: usize,
     pub hop_ms: usize,
     pub lookahead_ms: usize,
+    pub overlap_ms: usize,
 }
 
 impl Timing {
@@ -28,6 +30,10 @@ impl Timing {
             "Lookahead must be a multiple of {FRAME_MS} ms"
         );
         ensure!(
+            matches!(self.overlap_ms, 5 | 10 | 15 | 20),
+            "Overlap must be 5, 10, 15 or 20 ms"
+        );
+        ensure!(
             self.context_ms >= self.hop_ms + self.lookahead_ms + 40,
             "Context must cover the hop, the lookahead and 40 ms more"
         );
@@ -35,33 +41,83 @@ impl Timing {
     }
 
     pub fn delay_ms(self) -> usize {
-        self.hop_ms + self.lookahead_ms + 3 * FRAME_MS
+        self.hop_ms + self.lookahead_ms + self.overlap_ms - FRAME_MS
+    }
+}
+
+fn energy(bins: &[[f32; 2]]) -> f32 {
+    bins.iter().map(|[re, im]| re * re + im * im).sum()
+}
+
+fn scale(bins: &mut [[f32; 2]], by: f32) {
+    for value in bins.iter_mut().flatten() {
+        *value *= by;
+    }
+}
+
+fn blend(dry: &[[f32; 2]], wet: &[[f32; 2]], level: f32, out: &mut [[f32; 2]]) {
+    let covered = wet.len();
+    out[..covered].copy_from_slice(wet);
+    scale(&mut out[..covered], 1.0 / level);
+    for (part, source) in out[..covered]
+        .chunks_mut(BAND_BINS)
+        .zip(dry.chunks(BAND_BINS))
+    {
+        let (made, given) = (energy(part), energy(&source[..part.len()]));
+        if made > given {
+            scale(part, (given / made).sqrt());
+        }
+    }
+    if covered < out.len() {
+        let guide = covered * 6 / 10..covered * 95 / 100;
+        let given = energy(&dry[guide.clone()]);
+        let gain = if given > 0.0 {
+            (energy(&out[guide]) / given).sqrt().min(1.0)
+        } else {
+            0.0
+        };
+        out[covered..].copy_from_slice(&dry[covered..]);
+        scale(&mut out[covered..], gain);
     }
 }
 
 pub struct Stream {
     spectrum: Spectrum,
+    covered: usize,
+    level: f32,
+    dry: Vec<f32>,
+    mixed: Vec<f32>,
     window: Vec<f32>,
     pending: VecDeque<f32>,
     sum: Vec<f32>,
     weight: Vec<f32>,
     hop_frames: usize,
     lookahead_frames: usize,
+    overlap_frames: usize,
 }
 
 impl Stream {
-    pub fn new(rate: u32, timing: Timing) -> Result<Self> {
+    pub fn new(rate: u32, model_rate: u32, timing: Timing) -> Result<Self> {
         let timing = timing.validate()?;
-        let spectrum = Spectrum::new(rate);
+        let mut spectrum = Spectrum::new(rate);
+        let overlap_frames = timing.overlap_ms / FRAME_MS;
+        spectrum.set_overlap(overlap_frames);
         let hop_frames = timing.hop_ms / FRAME_MS;
-        let length = spectrum.size + hop_frames * spectrum.hop;
+        let length = spectrum.size - spectrum.lead() + hop_frames * spectrum.hop;
+        let samples = timing.context_ms / FRAME_MS * spectrum.hop;
+        let covered = spectrum.bins.min(model_rate as usize / 50 + 1);
         Ok(Self {
+            covered,
+            level: (covered - 1) as f32 / (spectrum.bins - 1) as f32,
+            dry: vec![0.0; spectrum.frames(samples) * spectrum.bins * 2],
+            mixed: vec![0.0; spectrum.bins * 2],
             window: vec![0.0; timing.context_ms / FRAME_MS * spectrum.hop],
             pending: VecDeque::new(),
             sum: vec![0.0; length],
             weight: vec![0.0; length],
             hop_frames,
             lookahead_frames: timing.lookahead_ms / FRAME_MS,
+            overlap_frames,
             spectrum,
         })
     }
@@ -71,7 +127,7 @@ impl Stream {
     }
 
     pub fn delay(&self) -> usize {
-        self.lookahead_frames * self.spectrum.hop + self.spectrum.size / 2 - self.spectrum.hop
+        (self.lookahead_frames + self.overlap_frames - 1) * self.spectrum.hop
     }
 
     pub fn push(&mut self, samples: &[f32]) {
@@ -106,22 +162,39 @@ impl Stream {
     }
 
     pub fn process(&mut self, model: &mut Model, out: &mut Vec<f32>) -> Result<()> {
-        let (hop, step, size) = (self.hop(), self.spectrum.hop, self.spectrum.size);
+        let (hop, step) = (self.hop(), self.spectrum.hop);
+        let size = self.spectrum.size - self.spectrum.lead();
         self.advance(hop);
         let frames = self.spectrum.frames(self.window.len());
-        let bins = self.spectrum.bins;
-        self.spectrum
-            .analyze(&self.window, model.input(frames, bins)?)?;
+        let (bins, covered, level) = (self.spectrum.bins, self.covered, self.level);
+        self.spectrum.analyze(&self.window, &mut self.dry)?;
+        for (part, frame) in model
+            .input(frames, covered)?
+            .chunks_exact_mut(covered * 2)
+            .zip(self.dry.chunks_exact(bins * 2))
+        {
+            for (to, from) in part.iter_mut().zip(frame) {
+                *to = from * level;
+            }
+        }
         let first = frames - self.lookahead_frames - self.hop_frames;
         let output = model.run(first, self.hop_frames)?;
         ensure!(
             output.iter().all(|v| v.is_finite()),
             "The model returned invalid audio"
         );
-        for (t, frame) in output.chunks_exact(bins * 2).enumerate() {
+        for (t, wet) in output.chunks_exact(covered * 2).enumerate() {
+            let cleared = wet.chunks_exact(2).filter(|v| **v == [0.0, 0.0]).count() * 2 > covered;
+            let dry = &self.dry[(first + t) * bins * 2..][..bins * 2];
+            let mixed = self.mixed.as_chunks_mut::<2>().0;
+            if cleared {
+                mixed.fill([0.0; 2]);
+            } else {
+                blend(dry.as_chunks().0, wet.as_chunks().0, level, mixed);
+            }
             let range = t * step..t * step + size;
             self.spectrum.synthesize(
-                frame,
+                &self.mixed,
                 &mut self.sum[range.clone()],
                 &mut self.weight[range],
             )?;
@@ -141,8 +214,14 @@ impl Stream {
     }
 }
 
-pub fn clean(model: &mut Model, rate: u32, timing: Timing, samples: &[f32]) -> Result<Vec<f32>> {
-    let mut stream = Stream::new(rate, timing)?;
+pub fn clean(
+    model: &mut Model,
+    rate: u32,
+    model_rate: u32,
+    timing: Timing,
+    samples: &[f32],
+) -> Result<Vec<f32>> {
+    let mut stream = Stream::new(rate, model_rate, timing)?;
     let (delay, hop) = (stream.delay(), stream.hop());
     stream.push(samples);
     stream.push(&vec![0.0; delay + hop]);
@@ -163,7 +242,8 @@ mod tests {
     fn whole(model: &mut Model, rate: u32, samples: &[f32]) -> Result<Vec<f32>> {
         let mut spectrum = Spectrum::new(rate);
         let (frames, bins) = (spectrum.frames(samples.len()), spectrum.bins);
-        let (step, size) = (spectrum.hop, spectrum.size);
+        let (step, size) = (spectrum.hop, spectrum.size - spectrum.lead());
+        let start = spectrum.size / 2 - spectrum.lead();
         spectrum.analyze(samples, model.input(frames, bins)?)?;
         let output = model.run(0, frames)?;
         let length = (frames - 1) * step + size;
@@ -172,9 +252,10 @@ mod tests {
             let range = t * step..t * step + size;
             spectrum.synthesize(frame, &mut sum[range.clone()], &mut weight[range])?;
         }
-        let mut out: Vec<f32> = sum[size / 2..length - size / 2]
+        let span = (frames - 1) * step;
+        let mut out: Vec<f32> = sum[start..start + span]
             .iter()
-            .zip(&weight[size / 2..])
+            .zip(&weight[start..])
             .map(|(s, w)| if *w > 1e-11 { s / w } else { *s })
             .collect();
         out.resize(samples.len(), 0.0);
@@ -204,7 +285,7 @@ mod tests {
 
     fn model() -> Model {
         let bytes =
-            crate::assets::model(std::env::var_os("HUSHWARD_MODEL").map(Into::into)).unwrap();
+            crate::assets::model(std::env::var_os("HUSHWARD_MODEL").map(Into::into), true).unwrap();
         Model::load(&bytes, Gpu::open(0).unwrap()).unwrap()
     }
 
@@ -226,10 +307,14 @@ mod tests {
             context_ms: 500,
             hop_ms: 40,
             lookahead_ms: 80,
+            overlap_ms: 20,
         };
         let mut model = model();
-        let first = clean(&mut model, 16000, timing, &input).unwrap();
-        assert_eq!(first, clean(&mut model, 16000, timing, &input).unwrap());
+        let first = clean(&mut model, 16000, 16000, timing, &input).unwrap();
+        assert_eq!(
+            first,
+            clean(&mut model, 16000, 16000, timing, &input).unwrap()
+        );
         assert_eq!(first.len(), input.len());
         let reference = whole(&mut model, 16000, &input).unwrap();
         let body = 8000..16000;
@@ -248,9 +333,10 @@ mod tests {
                 context_ms: 500,
                 hop_ms: 40,
                 lookahead_ms: 80,
+                overlap_ms: 20,
             };
             let reference = whole(&mut model, rate, &input).unwrap();
-            let output = clean(&mut model, rate, timing, &input).unwrap();
+            let output = clean(&mut model, rate, rate, timing, &input).unwrap();
             let middle = input.len() / 2..input.len() * 3 / 4;
             let score = |lag: isize| -> f64 {
                 middle
@@ -267,11 +353,34 @@ mod tests {
     }
 
     #[test]
+    fn output_is_never_louder_than_the_input() {
+        let dry: Vec<[f32; 2]> = (0..101).map(|i| [0.01 * (i % 7) as f32, 0.02]).collect();
+        let loud = vec![[3.0, -4.0]; 81];
+        let mut out = vec![[9.0; 2]; 101];
+        blend(&dry, &loud, 0.8, &mut out);
+        for (made, given) in out.chunks(BAND_BINS).zip(dry.chunks(BAND_BINS)) {
+            assert!(energy(made) <= energy(given) * 1.0001);
+        }
+    }
+
+    #[test]
+    fn treble_follows_the_model() {
+        let dry = vec![[1.0, 0.0]; 101];
+        let half = vec![[0.4, 0.0]; 81];
+        let mut out = vec![[0.0; 2]; 101];
+        blend(&dry, &half, 0.8, &mut out);
+        assert!((out[100][0] - 0.5).abs() < 1e-5 && (out[10][0] - 0.5).abs() < 1e-5);
+        blend(&dry, &vec![[0.0; 2]; 81], 0.8, &mut out);
+        assert_eq!(out[100], [0.0; 2]);
+    }
+
+    #[test]
     fn rejects_bad_timing() {
         let timing = |context_ms, hop_ms, lookahead_ms| Timing {
             context_ms,
             hop_ms,
             lookahead_ms,
+            overlap_ms: 20,
         };
         assert!(timing(500, 40, 20).validate().is_ok());
         assert!(timing(500, 30, 20).validate().is_err());

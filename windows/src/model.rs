@@ -386,7 +386,7 @@ impl Model {
     pub fn input(&mut self, frames: usize, bins: usize) -> Result<&mut [f32]> {
         self.gpu.attach()?;
         self.reserve(frames, bins)?;
-        Ok(self.scratch.as_mut().unwrap().input_host.as_mut())
+        Ok(self.scratch.as_mut().unwrap().input_host.samples_mut())
     }
 
     pub fn run(&mut self, first: usize, count: usize) -> Result<&[f32]> {
@@ -396,7 +396,7 @@ impl Model {
         let bins = scratch.bins;
         self.scratch = Some(scratch);
         result?;
-        Ok(&self.scratch.as_ref().unwrap().output_host.as_ref()[..count * bins * 2])
+        Ok(&self.scratch.as_ref().unwrap().output_host.samples()[..count * bins * 2])
     }
 
     fn slot(&self, index: usize) -> u64 {

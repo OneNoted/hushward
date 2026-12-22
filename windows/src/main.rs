@@ -1,20 +1,15 @@
-mod assets;
-mod cuda;
 mod devices;
 mod live;
-mod model;
-mod pacer;
-mod resample;
-mod spectrum;
-mod stream;
-mod tune;
 mod wav;
-mod weights;
 
 use anyhow::{Context, Result, ensure};
 use clap::{Args, Parser, Subcommand};
+use hushward::{
+    assets, cuda, model, resample, spectrum,
+    stream::{self, Timing},
+    tune,
+};
 use std::{io::IsTerminal, path::PathBuf, process::ExitCode, time::Instant};
-use stream::Timing;
 
 #[derive(Parser)]
 #[command(
@@ -83,7 +78,7 @@ enum Command {
 
 fn open(cli: &Cli) -> Result<model::Model> {
     let gpu = cuda::Gpu::open(cli.gpu)?;
-    let bytes = assets::model(cli.model.clone())?;
+    let bytes = assets::model(cli.model.clone(), false)?;
     let started = Instant::now();
     let model = model::Model::load(&bytes, gpu)?;
     eprintln!(
@@ -148,9 +143,10 @@ fn run(cli: &Cli) -> Result<()> {
                 context_ms: 4000,
                 hop_ms: 1000,
                 lookahead_ms: 1000,
+                overlap_ms: 20,
             };
             let started = Instant::now();
-            let clean = stream::clean(&mut model, working, timing, &source)?;
+            let clean = stream::clean(&mut model, working, working, timing, &source)?;
             wav::write(output, &clean, working)?;
             println!(
                 "Cleaned {:.1} s of audio in {:.1} s: {}",
@@ -186,6 +182,7 @@ fn run(cli: &Cli) -> Result<()> {
                         context_ms: args.context.context("--context is required")?,
                         hop_ms: args.hop.context("--hop is required")?,
                         lookahead_ms: args.lookahead,
+                        overlap_ms: 5,
                     }
                     .validate()?,
                 ),
