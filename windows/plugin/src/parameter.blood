@@ -1,0 +1,77 @@
+namespace hushward.plugin
+
+@derive(Copy, Eq)
+pub enum Parameter { Strength, Light, Bypass }
+
+pub const PARAMETERS: [Parameter; 3] = [.Strength, .Light, .Bypass]
+
+pub fn Parameter.from_id(id: u32) -> Option<Parameter> {
+    if id.to_u64() < PARAMETERS.len() { .Some(PARAMETERS[id.to_u64()]) } else { .None }
+}
+
+pub fn Parameter.id(parameter: Parameter) -> u32 {
+    match parameter {
+        .Strength => 0,
+        .Light => 1,
+        .Bypass => 2,
+    }
+}
+
+pub fn Parameter.name(parameter: Parameter) -> str {
+    match parameter {
+        .Strength => "Strength",
+        .Light => "Light",
+        .Bypass => "Bypass",
+    }
+}
+
+pub fn Parameter.initial(parameter: Parameter) -> f64 {
+    match parameter {
+        .Strength | .Light => 1.0,
+        .Bypass => 0.0,
+    }
+}
+
+pub fn Parameter.clean(parameter: Parameter, value: f64) -> f64 {
+    if parameter != .Strength { return if value >= 0.5 { 1.0 } else { 0.0 } }
+    if value >= 1.0 { 1.0 } else if value > 0.0 { value } else { 0.0 }
+}
+
+pub fn Parameter.describe(parameter: Parameter, mut info: hushward.vst3.ParameterInfo) {
+    info.id = parameter.id()
+    info.title.write(parameter.name())
+    info.short_title.write(parameter.name())
+    info.unit.write(if parameter == .Strength { "%" } else { "" })
+    info.steps = if parameter == .Strength { 0 } else { 1 }
+    info.initial = parameter.initial()
+    info.group = 0
+    info.flags = match parameter {
+        .Strength => hushward.vst3.CAN_AUTOMATE,
+        .Light => 0,
+        .Bypass => hushward.vst3.CAN_AUTOMATE | hushward.vst3.IS_BYPASS,
+    }
+}
+
+pub fn Parameter.format(parameter: Parameter, value: f64) -> str {
+    let clean = parameter.clean(value)
+    if parameter == .Strength {
+        let percent = (clean * 100.0 + 0.5).to_u32()
+        "$percent"
+    } else if clean == 1.0 {
+        "On"
+    } else {
+        "Off"
+    }
+}
+
+pub fn Parameter.parse(parameter: Parameter, text: str) -> Option<f64> {
+    if parameter != .Strength {
+        return .Some(if text == "On" || text == "on" || text == "1" { 1.0 } else { 0.0 })
+    }
+    let digits = text.find_byte_from(0, |byte| !std.text.is_ascii_digit(byte)) ?? text.len()
+    let percent = std.text.parse_u64(text[..digits]) catch {
+        std.Malformed { .. } => return .None,
+        std.Overflow { .. } => 100,
+    }
+    .Some(std.num.min(percent, 100).to_f64() / 100.0)
+}

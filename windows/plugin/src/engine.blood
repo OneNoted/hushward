@@ -1,12 +1,16 @@
-namespace hushward.engine;
+namespace hushward.engine
+
+pub const READY: u32 = 1
+pub const FAILED: u32 = 2
+
+@repr(C)
+@derive(Copy)
+pub struct Status { pub state: u32, pub micros: u32, pub gaps: u32, pub layers: u32 }
 
 pub extern service Engine {
     fn latency(rate: u32, block: u32, light: u32) -> u32 = "hushward_latency";
     fn open(rate: u32, block: u32, light: u32) -> u64 = "hushward_open";
     fn close(engine: u64) = "hushward_close";
-    fn process(engine: u64, left: u64, right: u64, frames: u32, strength: f32, offline: u32) -> u32 = "hushward_process";
-    fn status(engine: u64, out: u64) = "hushward_status";
-    fn allocate(words: u64) -> u64 = "hushward_allocate";
-    fn free(memory: u64, words: u64) = "hushward_free";
-    fn count(counter: u64, by: i32) -> u32 = "hushward_count";
+    fn process(engine: u64, left: std.ffi.MutPtr<f32>, right: Option<std.ffi.MutPtr<f32>>, frames: u32, strength: f32, offline: u32) -> u32 = "hushward_process";
+    fn status(engine: u64, mut out: Status) = "hushward_status";
 }

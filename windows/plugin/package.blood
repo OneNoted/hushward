@@ -4,7 +4,7 @@ Package {
     src: "src",
     entry: "hushward.plugin",
     ffi: Ffi {
-        symbols: ["hushward_*", "hw_*", "GetPluginFactory", "ModuleEntry", "ModuleExit", "InitDll", "ExitDll", "BeginPaint", "BitBlt", "CreateCompatibleDC", "CreateDIBSection", "CreateFontW", "CreateWindowExW", "DefWindowProcW", "DeleteDC", "DeleteObject", "DestroyWindow", "DrawTextW", "EndPaint", "GetClientRect", "GetDpiForSystem", "GetDpiForWindow", "GetModuleHandleExW", "GetModuleHandleW", "GetWindowLongPtrW", "InvalidateRect", "LoadCursorW", "RegisterClassExW", "ReleaseCapture", "SelectObject", "SetBkMode", "SetCapture", "SetTextColor", "SetTimer", "SetWindowLongPtrW", "UnregisterClassW"],
+        symbols: ["hushward_*", "hw_*", "calloc", "free", "GetPluginFactory", "ModuleEntry", "ModuleExit", "InitDll", "ExitDll", "BeginPaint", "BitBlt", "CreateCompatibleBitmap", "CreateCompatibleDC", "CreateFontA", "CreateWindowExA", "DefWindowProcA", "DeleteDC", "DeleteObject", "DestroyWindow", "DrawTextA", "EndPaint", "GetDpiForSystem", "GetModuleHandleExA", "GetWindowLongPtrA", "InvalidateRect", "LoadCursorA", "RegisterClassExA", "ReleaseCapture", "SelectObject", "SetBkMode", "SetCapture", "SetDIBitsToDevice", "SetTextColor", "SetTimer", "SetWindowLongPtrA"],
         linux: Link {
             libs: ["hushward_engine"],
             lib_dirs: ["lib"],

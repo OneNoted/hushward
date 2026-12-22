@@ -1,0 +1,156 @@
+namespace hushward.vst3
+
+@derive(Copy, Eq)
+pub enum Outcome { Ok, False, InvalidArgument, NotImplemented, NoInterface }
+
+pub fn Outcome.code(outcome: Outcome) -> i32 {
+    let windows = std.os.windows()
+    match outcome {
+        .Ok => 0,
+        .False => 1,
+        .InvalidArgument => if windows { -2147024809 } else { 2 },
+        .NotImplemented => if windows { -2147467263 } else { 3 },
+        .NoInterface => if windows { -2147467262 } else { -1 },
+    }
+}
+
+@repr(C)
+@derive(Copy, Eq)
+pub struct Id { bytes: [u8; 16] }
+
+pub fn Id.new(a: u32, b: u32, c: u32, d: u32) -> Id {
+    let words = [a, b, c, d]
+    let bytes = [0u8; 16]
+    for i in 0..16u64 {
+        let at = if !std.os.windows() || i >= 8 { i } else if i < 4 { 3 - i } else { i ^ 1 }
+        bytes[at] = (words[i / 4] >> (24 - i % 4 * 8).to_u32() & 255).to_u8()
+    }
+    Id { bytes }
+}
+
+pub const UNKNOWN: Id = Id.new(0x00000000, 0x00000000, 0xC0000000, 0x00000046)
+pub const PLUGIN_BASE: Id = Id.new(0x22888DDB, 0x156E45AE, 0x8358B348, 0x08190625)
+pub const FACTORY: Id = Id.new(0x7A4D811C, 0x52114A1F, 0xAED9D2EE, 0x0B43BF9F)
+pub const FACTORY2: Id = Id.new(0x0007B650, 0xF24B4C0B, 0xA464EDB9, 0xF00B2ABB)
+pub const COMPONENT: Id = Id.new(0xE831FF31, 0xF2D54301, 0x928EBBEE, 0x25697802)
+pub const PROCESSOR: Id = Id.new(0x42043F99, 0xB7DA453C, 0xA569E79D, 0x9AAEC33D)
+pub const CONTROLLER: Id = Id.new(0xDCD7BBE3, 0x7742448D, 0xA874AACC, 0x979C759E)
+pub const VIEW: Id = Id.new(0x5BC32507, 0xD06049EA, 0xA6151B52, 0x2B755B29)
+
+pub const AUDIO: i32 = 0
+pub const INPUT: i32 = 0
+pub const FLOAT32: i32 = 0
+pub const OFFLINE: i32 = 2
+pub const DEFAULT_ACTIVE: u32 = 1
+pub const MANY_INSTANCES: i32 = 0x7FFFFFFF
+pub const UNICODE: i32 = 16
+pub const STEREO: u64 = 3
+pub const MONO: u64 = 0x80000
+pub const CAN_AUTOMATE: i32 = 1
+pub const IS_BYPASS: i32 = 0x10000
+pub const VALUES_CHANGED: i32 = 4
+pub const LATENCY_CHANGED: i32 = 8
+
+@repr(C)
+pub struct Name { pub units: [u16; 128] }
+
+@repr(C)
+pub struct FactoryInfo {
+    pub vendor: [u8; 64]
+    pub url: [u8; 256]
+    pub email: [u8; 128]
+    pub flags: i32
+}
+
+@repr(C)
+pub struct ClassInfo {
+    pub class: Id
+    pub instances: i32
+    pub category: [u8; 32]
+    pub name: [u8; 64]
+}
+
+@repr(C)
+pub struct ClassInfo2 {
+    pub base: ClassInfo
+    pub flags: u32
+    pub kinds: [u8; 128]
+    pub vendor: [u8; 64]
+    pub version: [u8; 64]
+    pub sdk: [u8; 64]
+}
+
+@repr(C)
+pub struct BusInfo {
+    pub media: i32
+    pub direction: i32
+    pub channels: i32
+    pub name: Name
+    pub kind: i32
+    pub flags: u32
+}
+
+@repr(C)
+pub struct ParameterInfo {
+    pub id: u32
+    pub title: Name
+    pub short_title: Name
+    pub unit: Name
+    pub steps: i32
+    pub initial: f64
+    pub group: i32
+    pub flags: i32
+}
+
+@repr(C)
+@derive(Copy)
+pub struct ProcessSetup {
+    pub mode: i32
+    pub sample_size: i32
+    pub block: i32
+    pub rate: f64
+}
+
+@repr(C)
+@derive(Copy)
+pub struct AudioBus {
+    pub channels: i32
+    pub silence: u64
+    pub samples: std.ffi.Ptr<std.ffi.MutPtr<f32>>
+}
+
+@repr(C)
+@derive(Copy)
+pub struct ProcessData {
+    pub mode: i32
+    pub sample_size: i32
+    pub frames: i32
+    pub input_count: i32
+    pub output_count: i32
+    pub inputs: std.ffi.Ptr<AudioBus>
+    pub outputs: std.ffi.MutPtr<AudioBus>
+    pub changes: std.ffi.Ptr<hushward.host.Changes>
+}
+
+@repr(C)
+@derive(Copy)
+pub struct Rect { pub left: i32, pub top: i32, pub right: i32, pub bottom: i32 }
+
+pub fn write_text(mut out: [u8], text: str) {
+    for i in 0..out.len() { out[i] = if i + 1 < out.len() && i < text.len() { text.byte(i) } else { 0 } }
+}
+
+pub fn Name.write(mut name: Name, text: str) {
+    let room = name.units.len()
+    for i in 0..room { name.units[i] = if i + 1 < room && i < text.len() { text.byte(i).to_u16() } else { 0 } }
+}
+
+pub fn read_ascii(text: std.ffi.Ptr<u16>, most: u64) -> str needs { std.Unsafe } {
+    let out = ""
+    for i in 0..most {
+        let unit = text.read_at(i)
+        if unit == 0 || unit > 127 { break }
+        out.push_byte(unit.to_u8())
+    }
+    out
+}

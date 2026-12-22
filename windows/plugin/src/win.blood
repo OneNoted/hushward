@@ -1,33 +1,107 @@
-namespace hushward.win;
+namespace hushward.win
+
+@repr(C)
+pub struct WindowClass {
+    pub size: u32
+    pub style: u32
+    pub procedure: u64
+    pub class_extra: i32 = 0
+    pub window_extra: i32 = 0
+    pub instance: u64
+    pub icon: u64 = 0
+    pub cursor: u64
+    pub background: u64 = 0
+    pub menu: u64 = 0
+    pub name: u64
+    pub small_icon: u64 = 0
+}
+
+@repr(C)
+pub struct Paint {
+    pub context: u64 = 0
+    pub erase: i32 = 0
+    pub area: hushward.vst3.Rect = hushward.vst3.Rect { left: 0, top: 0, right: 0, bottom: 0 }
+    pub restore: i32 = 0
+    pub update: i32 = 0
+    pub reserved: [u8; 32] = [0; 32]
+}
+
+@repr(C)
+@derive(Copy)
+pub struct BitmapHeader {
+    pub size: u32 = 40
+    pub width: i32
+    pub height: i32
+    pub planes: u16 = 1
+    pub depth: u16 = 32
+    pub compression: u32 = 0
+    pub image_size: u32 = 0
+    pub x_density: i32 = 0
+    pub y_density: i32 = 0
+    pub colors_used: u32 = 0
+    pub colors_needed: u32 = 0
+}
+
+@derive(Copy, Eq)
+pub enum Message { Paint, Erase, Timer, Press, Move, Lift, CaptureLost, Other }
+
+pub fn Message.from_code(code: u32) -> Message {
+    match code {
+        0x000F => .Paint,
+        0x0014 => .Erase,
+        0x0113 => .Timer,
+        0x0200 => .Move,
+        0x0201 | 0x0203 => .Press,
+        0x0202 => .Lift,
+        0x0215 => .CaptureLost,
+        _ => .Other,
+    }
+}
+
+pub const PIN_MODULE: u32 = 0x5
+pub const FIND_MODULE: u32 = 0x6
+pub const REDRAW_ON_RESIZE: u32 = 0x3
+pub const VISIBLE_CHILD: u32 = 0x54000000
+pub const USER_DATA: i32 = -21
+pub const ARROW: u64 = 32512
+pub const COPY_PIXELS: u32 = 0xCC0020
+pub const TRANSPARENT: i32 = 1
+pub const SINGLE_LINE: u32 = 0x8824
+pub const BOLD: i32 = 700
+pub const REGULAR: i32 = 400
 
 pub extern service Win {
-    @target(os: "windows") fn find_module(flags: u32, address: u64, out: u64) -> i32 = "GetModuleHandleExW";
-    @target(os: "windows") fn module(name: u64) -> u64 = "GetModuleHandleW";
-    @target(os: "windows") fn register_class(class: u64) -> u16 = "RegisterClassExW";
-    @target(os: "windows") fn unregister_class(name: u64, instance: u64) -> i32 = "UnregisterClassW";
-    @target(os: "windows") fn create_window(extended: u32, class: u64, title: u64, style: u32, x: i32, y: i32, width: i32, height: i32, parent: u64, menu: u64, instance: u64, data: u64) -> u64 = "CreateWindowExW";
+    @target(os: "windows") fn find_module(flags: u32, inside: std.ffi.CFn<fn()>, mut module: u64) -> i32 = "GetModuleHandleExA";
+    @target(os: "windows") fn register_class(mut class: WindowClass) -> u16 = "RegisterClassExA";
+    @target(os: "windows") fn create_window(extended: u32, class: std.ffi.CStr, title: std.ffi.CStr, style: u32, x: i32, y: i32, width: i32, height: i32, parent: u64, menu: u64, instance: u64, data: u64) -> u64 = "CreateWindowExA";
     @target(os: "windows") fn destroy_window(window: u64) -> i32 = "DestroyWindow";
-    @target(os: "windows") fn default_procedure(window: u64, message: u32, w: u64, l: i64) -> i64 = "DefWindowProcW";
-    @target(os: "windows") fn set_data(window: u64, index: i32, value: u64) -> u64 = "SetWindowLongPtrW";
-    @target(os: "windows") fn get_data(window: u64, index: i32) -> u64 = "GetWindowLongPtrW";
-    @target(os: "windows") fn begin_paint(window: u64, paint: u64) -> u64 = "BeginPaint";
-    @target(os: "windows") fn end_paint(window: u64, paint: u64) -> i32 = "EndPaint";
-    @target(os: "windows") fn client_rect(window: u64, rect: u64) -> i32 = "GetClientRect";
-    @target(os: "windows") fn invalidate(window: u64, rect: u64, erase: i32) -> i32 = "InvalidateRect";
+    @target(os: "windows") fn default_procedure(window: u64, message: u32, wide: u64, long: i64) -> i64 = "DefWindowProcA";
+    @target(os: "windows") fn set_data(window: u64, index: i32, value: u64) -> u64 = "SetWindowLongPtrA";
+    @target(os: "windows") fn get_data(window: u64, index: i32) -> u64 = "GetWindowLongPtrA";
+    @target(os: "windows") fn begin_paint(window: u64, mut paint: Paint) -> u64 = "BeginPaint";
+    @target(os: "windows") fn end_paint(window: u64, mut paint: Paint) -> i32 = "EndPaint";
+    @target(os: "windows") fn invalidate(window: u64, area: Option<std.ffi.Ptr<hushward.vst3.Rect>>, erase: i32) -> i32 = "InvalidateRect";
     @target(os: "windows") fn set_timer(window: u64, id: u64, milliseconds: u32, callback: u64) -> u64 = "SetTimer";
     @target(os: "windows") fn set_capture(window: u64) -> u64 = "SetCapture";
     @target(os: "windows") fn release_capture() -> i32 = "ReleaseCapture";
-    @target(os: "windows") fn load_cursor(instance: u64, name: u64) -> u64 = "LoadCursorW";
-    @target(os: "windows") fn window_dpi(window: u64) -> u32 = "GetDpiForWindow";
+    @target(os: "windows") fn load_cursor(instance: u64, name: u64) -> u64 = "LoadCursorA";
     @target(os: "windows") fn system_dpi() -> u32 = "GetDpiForSystem";
     @target(os: "windows") fn create_context(context: u64) -> u64 = "CreateCompatibleDC";
     @target(os: "windows") fn delete_context(context: u64) -> i32 = "DeleteDC";
-    @target(os: "windows") fn create_bitmap(context: u64, info: u64, usage: u32, bits: u64, section: u64, offset: u32) -> u64 = "CreateDIBSection";
+    @target(os: "windows") fn create_bitmap(context: u64, width: i32, height: i32) -> u64 = "CreateCompatibleBitmap";
+    @target(os: "windows") fn set_pixels(context: u64, x: i32, y: i32, width: u32, height: u32, from_x: i32, from_y: i32, first_line: u32, lines: u32, @ptr pixels: [u32], mut header: BitmapHeader, colors: u32) -> i32 = "SetDIBitsToDevice";
     @target(os: "windows") fn select(context: u64, object: u64) -> u64 = "SelectObject";
     @target(os: "windows") fn delete(object: u64) -> i32 = "DeleteObject";
     @target(os: "windows") fn blit(to: u64, x: i32, y: i32, width: i32, height: i32, from: u64, from_x: i32, from_y: i32, operation: u32) -> i32 = "BitBlt";
-    @target(os: "windows") fn create_font(height: i32, width: i32, escapement: i32, orientation: i32, weight: i32, italic: u32, underline: u32, strike: u32, charset: u32, precision: u32, clip: u32, quality: u32, family: u32, name: u64) -> u64 = "CreateFontW";
+    @target(os: "windows") fn create_font(height: i32, width: i32, escapement: i32, orientation: i32, weight: i32, italic: u32, underline: u32, strike: u32, charset: u32, precision: u32, clip: u32, quality: u32, family: u32, name: std.ffi.CStr) -> u64 = "CreateFontA";
     @target(os: "windows") fn text_color(context: u64, color: u32) -> u32 = "SetTextColor";
     @target(os: "windows") fn background_mode(context: u64, mode: i32) -> i32 = "SetBkMode";
-    @target(os: "windows") fn draw_text(context: u64, text: u64, length: i32, rect: u64, format: u32) -> i32 = "DrawTextW";
+    @target(os: "windows") fn draw_text(context: u64, @ptr text: [u8], length: i32, mut area: hushward.vst3.Rect, format: u32) -> i32 = "DrawTextA";
+}
+
+pub fn module_of(inside: std.ffi.CFn<fn()>) -> u64 needs { Win } {
+    if !(std.os.target() is .Windows) { return 0 }
+    let module: u64 = 0
+    let _ = Win.find_module(FIND_MODULE, inside, mut module)
+    module
 }

@@ -1,0 +1,19 @@
+namespace hushward.vst3
+
+test "records have the sizes VST3 expects" {
+    assert std.mem.size_of<FactoryInfo>() == 452
+    assert std.mem.size_of<ClassInfo>() == 116
+    assert std.mem.size_of<ClassInfo2>() == 440
+    assert std.mem.size_of<BusInfo>() == 276
+    assert std.mem.size_of<ParameterInfo>() == 792
+    assert std.mem.size_of<ProcessSetup>() == 24
+    assert std.mem.size_of<AudioBus>() == 24
+}
+
+test "text is cut to fit and always ends with zero" {
+    let out = [7u8; 4]
+    write_text(mut out, "hushward")
+    assert out == [104, 117, 115, 0]
+    write_text(mut out, "h")
+    assert out == [104, 0, 0, 0]
+}
