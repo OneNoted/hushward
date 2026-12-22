@@ -23,17 +23,17 @@ fn default_path() -> Result<PathBuf> {
         .join("model.safetensors"))
 }
 
-fn verify(path: &Path) -> Result<()> {
+fn verified(path: &Path) -> Result<Vec<u8>> {
     let bytes = fs::read(path).with_context(|| format!("Read {}", path.display()))?;
     ensure!(
         format!("{:x}", Sha256::digest(&bytes)) == SHA256,
         "{} is not the expected model file. Delete it and run Hushward again to download a fresh copy",
         path.display()
     );
-    Ok(())
+    Ok(bytes)
 }
 
-pub fn model(chosen: Option<PathBuf>) -> Result<PathBuf> {
+pub fn model(chosen: Option<PathBuf>) -> Result<Vec<u8>> {
     let path = match chosen {
         Some(path) => {
             ensure!(path.is_file(), "Model not found at {}", path.display());
@@ -44,8 +44,14 @@ pub fn model(chosen: Option<PathBuf>) -> Result<PathBuf> {
     if !path.is_file() {
         download(&path)?;
     }
-    verify(&path)?;
-    Ok(path)
+    verified(&path)
+}
+
+fn curl() -> PathBuf {
+    match std::env::var_os("SystemRoot") {
+        Some(root) if cfg!(windows) => PathBuf::from(root).join("System32").join("curl.exe"),
+        _ => PathBuf::from("curl"),
+    }
 }
 
 fn download(path: &Path) -> Result<()> {
@@ -53,7 +59,7 @@ fn download(path: &Path) -> Result<()> {
     fs::create_dir_all(folder)?;
     eprintln!("Downloading NVIDIA RE-USE (39 MB, once)...");
     let partial = path.with_extension(format!("{}.part", std::process::id()));
-    let status = Command::new("curl")
+    let status = Command::new(curl())
         .args(["--fail", "--location", "--retry", "2", "--proto", "=https"])
         .args([
             "--connect-timeout",
@@ -72,7 +78,7 @@ fn download(path: &Path) -> Result<()> {
             status.success(),
             "Model download failed. Check your connection and try again"
         );
-        verify(&partial)?;
+        verified(&partial)?;
         fs::rename(&partial, path).context("Save the model")
     });
     if result.is_err() {

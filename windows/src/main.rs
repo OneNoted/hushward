@@ -83,9 +83,9 @@ enum Command {
 
 fn open(cli: &Cli) -> Result<model::Model> {
     let gpu = cuda::Gpu::open(cli.gpu)?;
-    let path = assets::model(cli.model.clone())?;
+    let bytes = assets::model(cli.model.clone())?;
     let started = Instant::now();
-    let model = model::Model::load(&path, gpu)?;
+    let model = model::Model::load(&bytes, gpu)?;
     eprintln!(
         "NVIDIA RE-USE on {} (loaded in {:.1} s)",
         model.gpu_name(),
@@ -166,13 +166,18 @@ fn run(cli: &Cli) -> Result<()> {
                 (0.1..=0.9).contains(&args.load),
                 "--load must be between 0.1 and 0.9"
             );
-            ensure!(
-                args.seconds.is_none_or(|s| s > 0.0 && s.is_finite()),
-                "--seconds must be positive"
-            );
+            let seconds = args
+                .seconds
+                .map(|s| {
+                    std::time::Duration::try_from_secs_f32(s)
+                        .ok()
+                        .filter(|s| !s.is_zero() && Instant::now().checked_add(*s).is_some())
+                        .with_context(|| format!("--seconds {s} is not a usable duration"))
+                })
+                .transpose()?;
             let host = cpal::default_host();
-            devices::input(&host, args.input.as_deref())?;
-            devices::output(&host, args.output.as_deref())?;
+            devices::input(&host, devices::Pick::new(args.input.as_deref()))?;
+            devices::output(&host, devices::Pick::new(args.output.as_deref()))?;
             let mut model = open(cli)?;
             let (rate, timing) = match args.rate {
                 Some(rate) => (
@@ -199,7 +204,7 @@ fn run(cli: &Cli) -> Result<()> {
                     output: args.output.clone(),
                     rate,
                     timing,
-                    seconds: args.seconds,
+                    seconds,
                 },
             )
         }

@@ -71,7 +71,7 @@ impl Stream {
     }
 
     pub fn delay(&self) -> usize {
-        (self.lookahead_frames + 3) * self.spectrum.hop
+        self.lookahead_frames * self.spectrum.hop + self.spectrum.size / 2 - self.spectrum.hop
     }
 
     pub fn push(&mut self, samples: &[f32]) {
@@ -203,9 +203,9 @@ mod tests {
     }
 
     fn model() -> Model {
-        let path =
+        let bytes =
             crate::assets::model(std::env::var_os("HUSHWARD_MODEL").map(Into::into)).unwrap();
-        Model::load(&path, Gpu::open(0).unwrap()).unwrap()
+        Model::load(&bytes, Gpu::open(0).unwrap()).unwrap()
     }
 
     #[test]
@@ -235,6 +235,35 @@ mod tests {
         let body = 8000..16000;
         let snr = snr(&reference[body.clone()], &first[body]);
         assert!(snr > 8.0, "stream differs from the full pass: {snr:.1} dB");
+    }
+
+    #[test]
+    #[ignore = "needs an NVIDIA GPU and the model"]
+    fn stream_lines_up_at_every_rate() {
+        let (input, _) = fixture();
+        let mut model = model();
+        for rate in [22050, 44100, 48000] {
+            let input = crate::resample::recording(&input.repeat(2), 16000, rate).unwrap();
+            let timing = Timing {
+                context_ms: 500,
+                hop_ms: 40,
+                lookahead_ms: 80,
+            };
+            let reference = whole(&mut model, rate, &input).unwrap();
+            let output = clean(&mut model, rate, timing, &input).unwrap();
+            let middle = input.len() / 2..input.len() * 3 / 4;
+            let score = |lag: isize| -> f64 {
+                middle
+                    .clone()
+                    .map(|i| {
+                        let shifted = output[(i as isize + lag) as usize];
+                        f64::from(reference[i]) * f64::from(shifted)
+                    })
+                    .sum()
+            };
+            let best = (-6..=6).max_by(|&a, &b| score(a).total_cmp(&score(b)));
+            assert_eq!(best, Some(0), "{rate} Hz");
+        }
     }
 
     #[test]

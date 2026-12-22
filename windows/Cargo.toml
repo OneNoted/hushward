@@ -20,6 +20,7 @@ realfft = "3.5"
 ringbuf = "0.4"
 rubato = "5"
 sha2 = "0.10"
+tempfile = "3"
 
 [profile.release]
 lto = "thin"

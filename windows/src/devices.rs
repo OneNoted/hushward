@@ -1,10 +1,15 @@
 use anyhow::{Context, Result, anyhow, bail};
-use cpal::{Device, Host, traits::HostTrait};
+use cpal::{
+    Device, Host,
+    traits::{DeviceTrait, HostTrait},
+};
 
 const CABLES: [&str; 3] = ["cable input", "virtual audio driver", "virtual cable"];
 
 fn names(devices: impl Iterator<Item = Device>) -> Vec<(String, Device)> {
-    devices.map(|d| (d.to_string(), d)).collect()
+    devices
+        .filter_map(|d| Some((d.description().ok()?.name().to_owned(), d)))
+        .collect()
 }
 
 fn inputs(host: &Host) -> Result<Vec<(String, Device)>> {
@@ -15,24 +20,44 @@ fn outputs(host: &Host) -> Result<Vec<(String, Device)>> {
     Ok(names(host.output_devices().context("List outputs")?))
 }
 
-fn find(devices: Vec<(String, Device)>, wanted: &str, kind: &str) -> Result<(String, Device)> {
-    let lower = wanted.to_lowercase();
-    if let Some(found) = devices
-        .iter()
-        .find(|(name, _)| name.to_lowercase() == lower)
-    {
-        return Ok(found.clone());
+#[derive(Clone, Copy)]
+pub enum Pick<'a> {
+    Default,
+    Matching(&'a str),
+    Exactly(&'a str),
+}
+
+impl<'a> Pick<'a> {
+    pub fn new(wanted: Option<&'a str>) -> Self {
+        wanted.map_or(Self::Default, Self::Matching)
     }
-    let mut matches = devices
+}
+
+fn exact<D>(devices: Vec<(String, D)>, wanted: &str) -> Result<(String, D)> {
+    devices
         .into_iter()
-        .filter(|(name, _)| name.to_lowercase().contains(&lower));
-    let first = matches
-        .next()
-        .with_context(|| format!("No {kind} matches \"{wanted}\". Run `hushward devices`"))?;
-    if let Some((other, _)) = matches.next() {
-        bail!("\"{wanted}\" matches both \"{}\" and \"{other}\"", first.0);
+        .find(|(name, _)| name == wanted)
+        .with_context(|| format!("Waiting for {wanted}"))
+}
+
+fn matching<D>(devices: Vec<(String, D)>, wanted: &str, kind: &str) -> Result<(String, D)> {
+    let lower = wanted.to_lowercase();
+    let mut found: Vec<_> = devices
+        .into_iter()
+        .filter(|(name, _)| name.to_lowercase().contains(&lower))
+        .collect();
+    if let Some(at) = found
+        .iter()
+        .position(|(name, _)| name.to_lowercase() == lower)
+    {
+        return Ok(found.swap_remove(at));
     }
-    Ok(first)
+    if let [(first, _), (second, _), ..] = found.as_slice() {
+        bail!("\"{wanted}\" matches both \"{first}\" and \"{second}\"");
+    }
+    found
+        .pop()
+        .with_context(|| format!("No {kind} matches \"{wanted}\". Run `hushward devices`"))
 }
 
 fn is_cable(name: &str) -> bool {
@@ -44,14 +69,20 @@ fn is_loopback(name: &str) -> bool {
     name.to_lowercase().contains("cable output") || is_cable(name)
 }
 
-pub fn input(host: &Host, wanted: Option<&str>) -> Result<(String, Device)> {
-    if let Some(wanted) = wanted {
-        return find(inputs(host)?, wanted, "microphone");
+pub fn input(host: &Host, pick: Pick) -> Result<(String, Device)> {
+    match pick {
+        Pick::Exactly(name) => return exact(inputs(host)?, name),
+        Pick::Matching(wanted) => return matching(inputs(host)?, wanted, "microphone"),
+        Pick::Default => {}
     }
     let default = host
         .default_input_device()
         .ok_or_else(|| anyhow!("No microphone found"))?;
-    let name = default.to_string();
+    let name = default
+        .description()
+        .context("Read the microphone name")?
+        .name()
+        .to_owned();
     if !is_loopback(&name) {
         return Ok((name, default));
     }
@@ -61,9 +92,11 @@ pub fn input(host: &Host, wanted: Option<&str>) -> Result<(String, Device)> {
         .context("The only microphone is the virtual cable. Plug in a microphone or pass --input")
 }
 
-pub fn output(host: &Host, wanted: Option<&str>) -> Result<(String, Device)> {
-    if let Some(wanted) = wanted {
-        return find(outputs(host)?, wanted, "output");
+pub fn output(host: &Host, pick: Pick) -> Result<(String, Device)> {
+    match pick {
+        Pick::Exactly(name) => return exact(outputs(host)?, name),
+        Pick::Matching(wanted) => return matching(outputs(host)?, wanted, "output"),
+        Pick::Default => {}
     }
     outputs(host)?.into_iter().find(|(name, _)| is_cable(name)).context(
         "No virtual cable found. Install VB-CABLE from https://vb-audio.com/Cable/, restart Windows, \
@@ -98,5 +131,30 @@ mod tests {
         assert!(is_loopback("CABLE Output (VB-Audio Virtual Cable)"));
         assert!(!is_cable("Speakers (Realtek(R) Audio)"));
         assert!(!is_loopback("Microphone (USB Audio Device)"));
+    }
+
+    fn devices(names: &[&str]) -> Vec<(String, usize)> {
+        names
+            .iter()
+            .enumerate()
+            .map(|(i, name)| ((*name).to_owned(), i))
+            .collect()
+    }
+
+    #[test]
+    fn reconnecting_never_moves_to_another_device() {
+        let others = devices(&["CABLE Input 2", "Laptop Microphone"]);
+        assert!(exact(others, "CABLE Input").is_err());
+        let back = devices(&["CABLE Input 2", "CABLE Input"]);
+        assert_eq!(exact(back, "CABLE Input").unwrap().1, 1);
+    }
+
+    #[test]
+    fn partial_names_must_be_unambiguous() {
+        let all = ["USB Mic", "USB Mic Pro", "Headset"];
+        assert_eq!(matching(devices(&all), "head", "").unwrap().1, 2);
+        assert_eq!(matching(devices(&all), "usb mic", "").unwrap().1, 0);
+        assert!(matching(devices(&all), "usb", "").is_err());
+        assert!(matching(devices(&all), "webcam", "").is_err());
     }
 }

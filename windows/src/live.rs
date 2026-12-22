@@ -1,5 +1,5 @@
 use crate::{
-    devices,
+    devices::{self, Pick},
     model::Model,
     pacer::Pacer,
     resample::Converter,
@@ -29,7 +29,7 @@ pub struct Options {
     pub output: Option<String>,
     pub rate: u32,
     pub timing: Timing,
-    pub seconds: Option<f32>,
+    pub seconds: Option<Duration>,
 }
 
 #[derive(Default)]
@@ -127,13 +127,27 @@ struct Session {
     to_speaker: Converter,
     speaker_rate: usize,
     health: Arc<Health>,
+    route: Route,
+}
+
+#[derive(Clone)]
+struct Route {
+    input: String,
+    output: String,
 }
 
 impl Session {
-    fn open(options: &Options) -> Result<Self> {
+    fn open(options: &Options, route: Option<&Route>) -> Result<Self> {
         let host = cpal::default_host();
-        let (input_name, input) = devices::input(&host, options.input.as_deref())?;
-        let (output_name, output) = devices::output(&host, options.output.as_deref())?;
+        let (from, to) = match route {
+            Some(route) => (Pick::Exactly(&route.input), Pick::Exactly(&route.output)),
+            None => (
+                Pick::new(options.input.as_deref()),
+                Pick::new(options.output.as_deref()),
+            ),
+        };
+        let (input_name, input) = devices::input(&host, from)?;
+        let (output_name, output) = devices::output(&host, to)?;
         let input_config = input
             .default_input_config()
             .with_context(|| format!("Read the format of {input_name}"))?;
@@ -142,7 +156,8 @@ impl Session {
             .with_context(|| format!("Read the format of {output_name}"))?;
         let (input_rate, output_rate) = (input_config.sample_rate(), output_config.sample_rate());
         let (mic_in, microphone) = HeapRb::new(input_rate as usize * 2).split();
-        let (speaker, speaker_out) = HeapRb::new(output_rate as usize * 2).split();
+        let (speaker, speaker_out) =
+            HeapRb::new(output_rate as usize * (2000 + options.timing.hop_ms) / 1000).split();
         let health = Arc::new(Health::default());
         let playing = by_format!(
             output_config.sample_format(),
@@ -167,6 +182,10 @@ impl Session {
             to_speaker: Converter::new(options.rate, output_rate)?,
             speaker_rate: output_rate as usize,
             health,
+            route: Route {
+                input: input_name,
+                output: output_name,
+            },
         })
     }
 
@@ -214,10 +233,8 @@ impl Session {
                 ready.resize(pace.silence, 0.0);
                 self.to_speaker.adjust(pace.adjust)?;
                 self.to_speaker.convert(&clean, &mut ready)?;
-                if pace.spill {
+                if pace.spill || self.speaker.push_slice(&ready) < ready.len() {
                     skipped += 1;
-                } else {
-                    self.speaker.push_slice(&ready);
                 }
             }
             let interval = if terminal { 1 } else { 30 };
@@ -264,16 +281,16 @@ pub fn run(model: &mut Model, options: &Options) -> Result<()> {
         worker.unpark();
     })
     .map_err(|e| anyhow!("Handle Ctrl-C: {e}"))?;
-    let end = options
-        .seconds
-        .map(|s| Instant::now() + Duration::from_secs_f32(s));
-    let mut session = Some(Session::open(options)?);
+    let end = options.seconds.map(|s| Instant::now() + s);
+    let first = Session::open(options, None)?;
+    let route = first.route.clone();
+    let mut session = Some(first);
     eprintln!("Pick the cable's output as the microphone in your app. Ctrl-C stops.");
     let left = || end.map(|end| end.saturating_duration_since(Instant::now()));
     while !stop.load(Relaxed) && left() != Some(Duration::ZERO) {
         let result = match session.take() {
             Some(session) => session.run(model, options, &stop, end),
-            None => match Session::open(options) {
+            None => match Session::open(options, Some(&route)) {
                 Ok(opened) => {
                     session = Some(opened);
                     continue;

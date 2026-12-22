@@ -3,7 +3,7 @@ use crate::{
     weights::Weights,
 };
 use anyhow::{Result, ensure};
-use std::{path::Path, sync::Arc};
+use std::sync::Arc;
 
 const PTX: &str = include_str!("../kernels/model.ptx");
 const WIDTH: usize = 64;
@@ -282,8 +282,8 @@ fn blocks(items: usize, per_block: usize) -> usize {
 }
 
 impl Model {
-    pub fn load(path: &Path, gpu: Arc<Gpu>) -> Result<Self> {
-        let w = Weights::load(path)?;
+    pub fn load(bytes: &[u8], gpu: Arc<Gpu>) -> Result<Self> {
+        let w = Weights::parse(bytes)?;
         let module = Module::load(&gpu, PTX)?;
         let kernels = Kernels {
             encode: module.kernel("encode")?,

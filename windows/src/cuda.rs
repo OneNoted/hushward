@@ -19,6 +19,17 @@ const SCHED_BLOCKING_SYNC: c_uint = 4;
 const JIT_ERROR_LOG_BUFFER: c_int = 5;
 const JIT_ERROR_LOG_BUFFER_SIZE: c_int = 6;
 
+#[cfg(windows)]
+fn open_library() -> Result<Library, libloading::Error> {
+    use libloading::os::windows::{LOAD_LIBRARY_SEARCH_SYSTEM32, Library as System};
+    unsafe { System::load_with_flags(LIBRARY, LOAD_LIBRARY_SEARCH_SYSTEM32) }.map(Into::into)
+}
+
+#[cfg(not(windows))]
+fn open_library() -> Result<Library, libloading::Error> {
+    unsafe { Library::new(LIBRARY) }
+}
+
 macro_rules! driver {
     ($($field:ident = $symbol:literal ( $($arg:ty),* );)*) => {
         struct Driver {
@@ -28,7 +39,7 @@ macro_rules! driver {
         }
         impl Driver {
             fn load() -> Result<Self> {
-                let library = unsafe { Library::new(LIBRARY) }.with_context(|| {
+                let library = open_library().with_context(|| {
                     format!("{LIBRARY} not found. Install or update the NVIDIA graphics driver")
                 })?;
                 unsafe {

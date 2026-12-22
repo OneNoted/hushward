@@ -1,14 +1,12 @@
 use anyhow::{Context, Result, ensure};
-use std::{collections::HashMap, path::Path};
+use std::collections::HashMap;
 
 pub struct Weights {
     tensors: HashMap<String, Vec<f32>>,
 }
 
 impl Weights {
-    pub fn load(path: &Path) -> Result<Self> {
-        let bytes =
-            std::fs::read(path).with_context(|| format!("Read model {}", path.display()))?;
+    pub fn parse(bytes: &[u8]) -> Result<Self> {
         ensure!(bytes.len() > 8, "Model file is empty");
         let header = u64::from_le_bytes(bytes[..8].try_into()?) as usize;
         let data = bytes.get(8 + header..).context("Model file is truncated")?;
