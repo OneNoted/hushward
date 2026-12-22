@@ -5,7 +5,7 @@ mod host;
 mod worker;
 
 use align::Aligner;
-use hushward::stream::Stream;
+use hushward::live::Live;
 use ringbuf::{
     HeapCons, HeapProd, HeapRb,
     traits::{Consumer, Producer, Split},
@@ -40,16 +40,13 @@ pub struct Engine {
 #[repr(C)]
 pub struct Status {
     pub state: u32,
-    pub band: u32,
-    pub context_ms: u32,
     pub micros: u32,
     pub gaps: u32,
+    pub layers: u32,
 }
 
 pub fn latency(rate: u32, block: u32, mode: Mode) -> u32 {
-    let timing = mode.timing(500);
-    let delay = Stream::new(rate, rate, timing).map_or(0, |s| s.hop() + s.delay());
-    (delay + mode.compute_ms() * rate as usize / 1000) as u32 + block
+    (Live::window_size(rate) + mode.compute_ms() * rate as usize / 1000) as u32 + block
 }
 
 impl Engine {
@@ -59,7 +56,7 @@ impl Engine {
         let capacity = rate as usize * 2;
         let (input, worker_input) = HeapRb::new(capacity).split();
         let (worker_output, output) = HeapRb::new(capacity).split();
-        let delay = Stream::new(rate, rate, mode.timing(500)).map_or(0, |s| s.delay());
+        let delay = Live::window_size(rate) / 2;
         let worker = RATES.contains(&rate).then(|| {
             let worker = Worker {
                 shared: shared.clone(),
@@ -102,6 +99,7 @@ impl Engine {
     pub fn process(&mut self, channels: &mut [&mut [f32]], strength: f32, offline: bool) {
         let frames = channels[0].len();
         self.shared.offline.store(offline, Release);
+        self.shared.idle.store(strength <= 0.0, Relaxed);
         if offline {
             self.wait(
                 |e| !matches!(e.shared.state.load(Acquire), LOADING | RESTART),
@@ -163,10 +161,9 @@ impl Engine {
         let shared = &self.shared;
         Status {
             state: u32::from(shared.state.load(Acquire)),
-            band: shared.band.load(Relaxed),
-            context_ms: shared.context_ms.load(Relaxed),
             micros: shared.micros.load(Relaxed),
             gaps: shared.gaps.load(Relaxed),
+            layers: shared.layers.load(Relaxed),
         }
     }
 }
@@ -191,18 +188,18 @@ impl Drop for Engine {
     }
 }
 
-fn mode(fast: u32) -> Mode {
-    if fast == 0 { Mode::Normal } else { Mode::Fast }
+fn mode(light: u32) -> Mode {
+    if light == 0 { Mode::Best } else { Mode::Light }
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn hushward_latency(rate: u32, block: u32, fast: u32) -> u32 {
-    catch_unwind(|| latency(rate, block, mode(fast))).unwrap_or(0)
+pub extern "C" fn hushward_latency(rate: u32, block: u32, light: u32) -> u32 {
+    catch_unwind(|| latency(rate, block, mode(light))).unwrap_or(0)
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn hushward_open(rate: u32, block: u32, fast: u32) -> *mut Engine {
-    catch_unwind(|| Box::into_raw(Box::new(Engine::new(rate, block, mode(fast)))))
+pub extern "C" fn hushward_open(rate: u32, block: u32, light: u32) -> *mut Engine {
+    catch_unwind(|| Box::into_raw(Box::new(Engine::new(rate, block, mode(light)))))
         .unwrap_or(std::ptr::null_mut())
 }
 
@@ -248,11 +245,6 @@ pub unsafe extern "C" fn hushward_status(engine: *const Engine, status: *mut Sta
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn hushward_release() {
-    let _ = catch_unwind(worker::release_models);
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn hushward_allocate(words: usize) -> *mut u64 {
     Box::into_raw(vec![0u64; words].into_boxed_slice()).cast()
 }
@@ -275,7 +267,7 @@ pub unsafe extern "C" fn hushward_count(counter: *const AtomicU32, by: i32) -> u
 #[cfg(test)]
 mod tests {
     use super::*;
-    use hushward::{cuda::Gpu, model::Model, stream::clean};
+    use hushward::assets::{self, REALTIME};
 
     fn speech(rate: usize, seconds: usize) -> Vec<f32> {
         (0..rate * seconds)
@@ -302,37 +294,37 @@ mod tests {
 
     #[test]
     fn unsupported_rates_pass_audio_through_delayed() {
-        let mut engine = Engine::new(11025, 64, Mode::Normal);
+        let mut engine = Engine::new(11025, 64, Mode::Best);
         let input = speech(11025, 1);
-        let delay = latency(11025, 64, Mode::Normal) as usize;
+        let delay = latency(11025, 64, Mode::Best) as usize;
         let out = run(&mut engine, &input, 64, 1.0);
         assert_eq!(out[delay..], input[..input.len() - delay]);
     }
 
     #[test]
-    #[ignore = "needs an NVIDIA GPU and the model"]
+    #[ignore = "needs the model"]
     fn cleaned_audio_arrives_exactly_when_promised() {
-        let path = std::env::var_os("HUSHWARD_MODEL").map(Into::into);
-        let bytes = hushward::assets::model(path, true).unwrap();
-        let mut model = Model::load(&bytes, Gpu::open(0).unwrap()).unwrap();
+        let path = std::env::var_os("HUSHWARD_REALTIME_MODEL").map(Into::into);
+        let bytes = assets::model(&REALTIME, path, true).unwrap();
         for (rate, block, mode) in [
-            (48000, 512, Mode::Normal),
-            (48000, 480, Mode::Fast),
-            (96000, 512, Mode::Normal),
-            (44100, 333, Mode::Normal),
+            (48000, 512, Mode::Light),
+            (48000, 480, Mode::Best),
+            (96000, 512, Mode::Light),
+            (44100, 333, Mode::Light),
         ] {
             let mut engine = Engine::new(rate, block, mode);
-            let input = speech(rate as usize, 3);
+            let input = speech(rate as usize, 2);
             let delay = latency(rate, block, mode) as usize;
             let out = run(&mut engine, &input, block as usize, 1.0);
             assert_eq!(engine.status().gaps, 0, "{rate}");
-            let Status {
-                band, context_ms, ..
-            } = engine.status();
-            let timing = mode.timing(context_ms as usize);
-            let expected = clean(&mut model, rate, band, timing, &input).unwrap();
+            let mut live = Live::new(&bytes, mode.layers()[0], rate).unwrap();
+            let mut expected = Vec::new();
+            for part in input.chunks_exact(live.hop()) {
+                live.process(part, false, &mut expected).unwrap();
+            }
             let settled = rate as usize / 10;
-            for (i, (a, b)) in out[delay..].iter().zip(&expected).enumerate().skip(settled) {
+            let pairs = out[delay..].iter().zip(&expected[live.hop()..]);
+            for (i, (a, b)) in pairs.enumerate().skip(settled) {
                 assert!((a - b).abs() < 1e-5, "{rate} Hz, sample {i}: {a} != {b}");
             }
             let mut engine = Engine::new(rate, block, mode);

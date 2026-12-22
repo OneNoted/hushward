@@ -44,3 +44,37 @@ pub fn Canvas.shape(c: Canvas, x: f64, y: f64, width: f64, height: f64, radius: 
         }
     }
 }
+
+fn in_mark(x: f64, y: f64) -> bool {
+    let inside_arch = (x - 34.5) * (x - 34.5) + (y - 51.0) * (y - 51.0) <= 961.0
+    let inside_hole = (x - 34.5) * (x - 34.5) / 196.0 + (y - 51.0) * (y - 51.0) / 240.25 < 1.0
+    x >= 10.5 && x < 27.5 && y >= 20.0 && y < 80.0
+        || x >= 27.5 && x < 34.5 && y >= 20.0 && y < 35.5
+        || x >= 34.5 && y < 51.0 && inside_arch && !inside_hole
+        || x >= 48.5 && x < 65.5 && y >= 51.0 && y < 80.0
+}
+
+fn in_stop(x: f64, y: f64) -> bool { x >= 72.5 && x < 89.5 && y >= 63.0 && y < 80.0 }
+
+pub fn Canvas.mark(c: Canvas, x: f64, y: f64, size: f64, letter: u32, stop: u32) needs { std.Unsafe } {
+    let left = (x * c.scale).to_i32()
+    let top = (y * c.scale).to_i32()
+    let side = (size * c.scale + 0.5).to_i32()
+    for row in 0..side {
+        for column in 0..side {
+            let letters: u32 = 0
+            let stops: u32 = 0
+            for sample in 0..64i32 {
+                let u = (column.to_f64() + ((sample % 8).to_f64() + 0.5) / 8.0) * 100.0 / side.to_f64()
+                let v = (row.to_f64() + ((sample / 8).to_f64() + 0.5) / 8.0) * 100.0 / side.to_f64()
+                if in_mark(u, v) { letters += 1 }
+                if in_stop(u, v) { stops += 1 }
+            }
+            if letters + stops > 0 && left + column < c.width && top + row < c.height {
+                let at = c.bits + ((top + row) * c.width + left + column).to_u64() * 4
+                blend(at, letter, letters * 4)
+                blend(at, stop, stops * 4)
+            }
+        }
+    }
+}

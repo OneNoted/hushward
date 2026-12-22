@@ -1,7 +1,10 @@
 pub mod assets;
 pub mod cuda;
+mod dense;
+pub mod live;
 pub mod model;
 pub mod pacer;
+pub mod realtime;
 pub mod resample;
 pub mod spectrum;
 pub mod stream;

@@ -8,14 +8,19 @@ const MODE_TOP: f64 = 120.0;
 const MODE_HEIGHT: f64 = 40.0;
 const SWITCH_LEFT: f64 = 318.0;
 
-const BACKGROUND: u32 = 0x161719;
-const PANEL: u32 = 0x26282C;
-const RAISED: u32 = 0x3C4046;
-const ACCENT: u32 = 0xE7B75F;
-const INK: u32 = 0xF1EEE8;
-const MUTED: u32 = 0x9B9EA5;
-const WARNING: u32 = 0xE98A6B;
-const WHITE: u32 = 0xFFFFFF;
+const STATUS_TOP: f64 = 180.0;
+
+const CRUST: u32 = 0x11111B;
+const MANTLE: u32 = 0x181825;
+const SURFACE: u32 = 0x313244;
+const RAISED: u32 = 0x45475A;
+const OVERLAY: u32 = 0x6C7086;
+const SUBTEXT: u32 = 0xBAC2DE;
+const TEXT_COLOR: u32 = 0xCDD6F4;
+const BLUE: u32 = 0x89B4FA;
+const MAUVE: u32 = 0xCBA6F7;
+const GREEN: u32 = 0xA6E3A1;
+const PEACH: u32 = 0xFAB387;
 
 const REFERENCES: u64 = 8;
 const PLUGIN: u64 = 16;
@@ -31,6 +36,8 @@ const CLASS_NAME: u64 = 216;
 const TEXT: u64 = 288;
 const BITS: u64 = 576;
 const FACE: u64 = 584;
+const CALM: u64 = 80;
+const KNOWN_GAPS: u64 = 632;
 const CLASS: u64 = 640;
 const TABLE: u64 = 728;
 const WORDS: u64 = 112;
@@ -144,8 +151,8 @@ pub fn detach(view: u64) -> i32 needs { std.Unsafe, hushward.win.Win } {
 }
 
 fn text(view: u64, context: u64, words: str, x: f64, y: f64, width: f64, size: f64, weight: i32, color: u32, align: u32) needs { std.Unsafe, hushward.win.Win } {
-    hushward.raw.put_wide(view + FACE, 24, "Segoe UI")
-    let font = hushward.win.Win.create_font(-pixels(view, size), 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, 5, 0, view + FACE)
+    hushward.raw.put_wide(view + FACE, 24, "Cascadia Mono")
+    let font = hushward.win.Win.create_font(-pixels(view, size), 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, 5, 49, view + FACE)
     let before = hushward.win.Win.select(context, font)
     let _ = hushward.win.Win.text_color(context, (color & 255) << 16u32 | color & 0xFF00 | color >> 16u32)
     let rect = view + RECT
@@ -167,19 +174,16 @@ fn message(view: u64, off: bool) -> (str, u32) needs { std.Unsafe } {
     let status = hushward.raw.get_u64(view + PLUGIN) + hushward.plugin.STATUS
     let state = hushward.raw.get_u32(status)
     let running = hushward.raw.get_u64(view + BEAT) & 255 < 8
-    if !running { return ("Waiting for audio", MUTED) }
-    if state == 2 { return ("Needs an NVIDIA RTX card. Audio is unchanged.", WARNING) }
-    if off { return ("Off. Audio is unchanged.", MUTED) }
-    if state == 0 { return ("Getting ready. The first time downloads 39 MB.", ACCENT) }
-    if state == 3 { return ("Adjusting to your GPU", ACCENT) }
-    let used = (hushward.raw.get_u32(status + 12) + 500) / 1000
-    let limit: u32 = if value(view, hushward.plugin.FAST) >= 0.5 { 20 } else { 40 }
-    let gaps = hushward.raw.get_u32(status + 16)
-    if gaps == 0 {
-        ("Cleaning. GPU $used of $limit ms.", ACCENT)
-    } else {
-        ("Cleaning. GPU $used of $limit ms, $gaps gaps.", WARNING)
-    }
+    if !running { return ("waiting for audio", OVERLAY) }
+    if state == 2 { return ("could not start, audio unchanged", PEACH) }
+    if off { return ("off, audio unchanged", OVERLAY) }
+    if state != 1 { return ("getting ready (54 MB once)", BLUE) }
+    let micros = hushward.raw.get_u32(status + 4)
+    let gaps = hushward.raw.get_u32(status + 8)
+    if gaps > hushward.raw.get_u64(view + KNOWN_GAPS).to_u32() { return ("PC busy, $gaps dropouts", PEACH) }
+    if micros == 0 { return ("listening", GREEN) }
+    let share = (micros + 100) / 200
+    ("cleaning, $share% of a core", GREEN)
 }
 
 fn paint(view: u64, window: u64) needs { std.Unsafe, hushward.engine.Engine, hushward.win.Win } {
@@ -211,32 +215,35 @@ fn paint(view: u64, window: u64) needs { std.Unsafe, hushward.engine.Engine, hus
 fn draw(view: u64, context: u64, c: hushward.canvas.Canvas) needs { std.Unsafe, hushward.engine.Engine, hushward.win.Win } {
     let off = value(view, hushward.plugin.BYPASS) >= 0.5
     let strength = value(view, hushward.plugin.STRENGTH)
-    let fast = value(view, hushward.plugin.FAST) >= 0.5
-    let live = if off { MUTED } else { ACCENT }
+    let light = value(view, hushward.plugin.LIGHT) >= 0.5
+    let live = if off { OVERLAY } else { BLUE }
     let inner = WIDTH - EDGE * 2.0
+    let half = inner / 2.0
     let (words, tone) = message(view, off)
 
-    c.clear(BACKGROUND)
-    c.shape(SWITCH_LEFT, 18.0, 42.0, 24.0, 12.0, if off { RAISED } else { ACCENT })
-    c.shape(if off { SWITCH_LEFT + 3.0 } else { SWITCH_LEFT + 21.0 }, 21.0, 18.0, 18.0, 9.0, if off { MUTED } else { BACKGROUND })
-    c.shape(EDGE, TRACK_TOP, inner, 4.0, 2.0, RAISED)
+    c.clear(CRUST)
+    c.shape(SWITCH_LEFT, 18.0, 42.0, 24.0, 12.0, if off { SURFACE } else { BLUE })
+    c.shape(if off { SWITCH_LEFT + 3.0 } else { SWITCH_LEFT + 21.0 }, 21.0, 18.0, 18.0, 9.0, if off { OVERLAY } else { CRUST })
+    c.shape(EDGE, TRACK_TOP, inner, 4.0, 2.0, SURFACE)
     c.shape(EDGE, TRACK_TOP, 8.0 + (inner - 16.0) * strength, 4.0, 2.0, live)
-    c.shape(EDGE + (inner - 16.0) * strength, TRACK_TOP - 6.0, 16.0, 16.0, 8.0, INK)
-    c.shape(EDGE, MODE_TOP, inner, MODE_HEIGHT, 8.0, PANEL)
-    c.shape(if fast { EDGE + inner / 2.0 + 1.0 } else { EDGE + 3.0 }, MODE_TOP + 3.0, inner / 2.0 - 4.0, MODE_HEIGHT - 6.0, 6.0, RAISED)
-    c.shape(EDGE, 184.0, 8.0, 8.0, 4.0, tone)
+    c.shape(EDGE + (inner - 16.0) * strength, TRACK_TOP - 6.0, 16.0, 16.0, 8.0, TEXT_COLOR)
+    c.shape(EDGE, MODE_TOP, inner, MODE_HEIGHT, 6.0, MANTLE)
+    c.shape(if light { EDGE + 3.0 } else { EDGE + half + 1.0 }, MODE_TOP + 3.0, half - 4.0, MODE_HEIGHT - 6.0, 4.0, SURFACE)
+    c.shape(0.0, STATUS_TOP, WIDTH, HEIGHT - STATUS_TOP, 0.0, MANTLE)
+    c.shape(EDGE, STATUS_TOP + 14.0, 8.0, 8.0, 4.0, tone)
+    c.mark(WIDTH - EDGE - 22.0, STATUS_TOP + 7.0, 22.0, BLUE, MAUVE)
 
     let _ = hushward.win.Win.background_mode(context, 1)
     let plugin = hushward.raw.get_u64(view + PLUGIN)
     let percent = (strength * 100.0 + 0.5).to_u32()
-    let best = hushward.plugin.delay(plugin, 0)
     let quick = hushward.plugin.delay(plugin, 1)
-    text(view, context, "Hushward", EDGE, 16.0, 200.0, 18.0, 600, INK, 0)
-    text(view, context, "Strength", EDGE, 60.0, 200.0, 13.0, 400, MUTED, 0)
-    text(view, context, "$percent%", 260.0, 60.0, 100.0, 13.0, 600, INK, 2)
-    text(view, context, "Best quality, $best ms", EDGE, MODE_TOP + 9.0, inner / 2.0, 13.0, if fast { 400 } else { 600 }, if fast { MUTED } else { INK }, 1)
-    text(view, context, "Low delay, $quick ms", EDGE + inner / 2.0, MODE_TOP + 9.0, inner / 2.0, 13.0, if fast { 600 } else { 400 }, if fast { INK } else { MUTED }, 1)
-    text(view, context, words, EDGE + 16.0, 177.0, inner - 16.0, 13.0, 400, if tone == WARNING { WARNING } else { MUTED }, 0)
+    let slow = hushward.plugin.delay(plugin, 0)
+    text(view, context, "hushward", EDGE, 17.0, 200.0, 17.0, 700, TEXT_COLOR, 0)
+    text(view, context, "strength", EDGE, 60.0, 200.0, 13.0, 400, SUBTEXT, 0)
+    text(view, context, "$percent%", 260.0, 60.0, 100.0, 13.0, 700, TEXT_COLOR, 2)
+    text(view, context, "light, $quick ms", EDGE, MODE_TOP + 10.0, half, 13.0, 400, if light { TEXT_COLOR } else { OVERLAY }, 1)
+    text(view, context, "best, $slow ms", EDGE + half, MODE_TOP + 10.0, half, 13.0, 400, if light { OVERLAY } else { TEXT_COLOR }, 1)
+    text(view, context, words, EDGE + 16.0, STATUS_TOP + 8.0, inner - 48.0, 12.0, 400, SUBTEXT, 0)
 }
 
 fn slide(view: u64, x: f64) needs { std.Unsafe, hushward.raw.Host } {
@@ -255,8 +262,8 @@ fn press(view: u64, window: u64, x: f64, y: f64) needs { std.Unsafe, hushward.ra
         hushward.plugin.begin(plugin, hushward.plugin.STRENGTH)
         slide(view, x)
     } else if y >= MODE_TOP && y < MODE_TOP + MODE_HEIGHT && x >= EDGE && x < WIDTH - EDGE {
-        let wanted = if x >= WIDTH / 2.0 { 1.0 } else { 0.0 }
-        if wanted != value(view, hushward.plugin.FAST) { hushward.plugin.tap(plugin, hushward.plugin.FAST, wanted) }
+        let wanted = if x >= WIDTH / 2.0 { 0.0 } else { 1.0 }
+        if wanted != value(view, hushward.plugin.LIGHT) { hushward.plugin.tap(plugin, hushward.plugin.LIGHT, wanted) }
     }
 }
 
@@ -272,6 +279,12 @@ fn tick(view: u64) needs { std.Unsafe } {
     let known = hushward.raw.get_u64(view + BEAT)
     let quiet = if known >> 8u32 == beat { std.num.min((known & 255) + 1, 200) } else { 0 }
     hushward.raw.put_u64(view + BEAT, beat << 8u32 | quiet)
+    let calm = hushward.raw.get_u64(view + CALM)
+    hushward.raw.put_u64(view + CALM, (calm + 1) % 100)
+    if calm == 0 {
+        let gaps = hushward.raw.get_u32(hushward.raw.get_u64(view + PLUGIN) + hushward.plugin.STATUS + 8)
+        hushward.raw.put_u64(view + KNOWN_GAPS, gaps.to_u64())
+    }
 }
 
 fn coordinate(l: i64, shift: i64) -> f64 {

@@ -7,6 +7,7 @@ const TOKEN_FRAMES: usize = 4;
 const BAND_BINS: usize = 20;
 const SETTLE_MS: usize = 100;
 const FORGET_MS: f32 = 5000.0;
+pub(crate) const SILENCE: f32 = 0.0005;
 const VOICE_BINS: std::ops::Range<usize> = 4..40;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -63,7 +64,7 @@ fn scale(bins: &mut [[f32; 2]], by: f32) {
     }
 }
 
-fn blend(dry: &[[f32; 2]], wet: &[[f32; 2]], level: f32, out: &mut [[f32; 2]]) {
+pub(crate) fn blend(dry: &[[f32; 2]], wet: &[[f32; 2]], level: f32, out: &mut [[f32; 2]]) {
     let covered = wet.len();
     out[..covered].copy_from_slice(wet);
     scale(&mut out[..covered], 1.0 / level);
@@ -190,10 +191,57 @@ impl Stream {
         }
     }
 
+    fn is_silent(&self) -> bool {
+        let step = self.spectrum.hop;
+        let needed = self.hop() + self.lookahead_frames * step + self.spectrum.size / 2;
+        let from = self.window.len().saturating_sub(needed);
+        self.window[from..].chunks(2 * step).all(|part| {
+            part.iter().map(|v| v * v).sum::<f32>() < SILENCE * SILENCE * part.len() as f32
+        })
+    }
+
+    fn emit(&mut self, out: &mut Vec<f32>) {
+        let hop = self.hop();
+        out.extend(
+            self.sum[..hop]
+                .iter()
+                .zip(&self.weight)
+                .map(|(s, w)| if *w > 1e-6 { s / w } else { 0.0 }),
+        );
+        for buffer in [&mut self.sum, &mut self.weight] {
+            buffer.copy_within(hop.., 0);
+            let kept = buffer.len() - hop;
+            buffer[kept..].fill(0.0);
+        }
+    }
+
+    pub fn rest(&mut self, out: &mut Vec<f32>) -> Result<()> {
+        self.advance(self.hop());
+        self.pause(out)
+    }
+
+    fn pause(&mut self, out: &mut Vec<f32>) -> Result<()> {
+        let (step, size) = (self.spectrum.hop, self.spectrum.size - self.spectrum.lead());
+        self.mixed.fill(0.0);
+        for t in 0..self.hop_frames {
+            let range = t * step..t * step + size;
+            self.spectrum.synthesize(
+                &self.mixed,
+                &mut self.sum[range.clone()],
+                &mut self.weight[range],
+            )?;
+        }
+        self.emit(out);
+        Ok(())
+    }
+
     pub fn process(&mut self, model: &mut Model, out: &mut Vec<f32>) -> Result<()> {
         let (hop, step) = (self.hop(), self.spectrum.hop);
         let size = self.spectrum.size - self.spectrum.lead();
         self.advance(hop);
+        if self.is_silent() {
+            return self.pause(out);
+        }
         let frames = self.spectrum.frames(self.window.len());
         let (bins, covered, level) = (self.spectrum.bins, self.covered, self.level);
         self.spectrum.analyze(&self.window, &mut self.dry)?;
@@ -230,20 +278,10 @@ impl Stream {
                 &mut self.weight[range],
             )?;
         }
-        out.extend(
-            self.sum[..hop]
-                .iter()
-                .zip(&self.weight)
-                .map(|(s, w)| if *w > 1e-6 { s / w } else { 0.0 }),
-        );
         if self.reminder > 0 {
             self.remember(voice);
         }
-        for buffer in [&mut self.sum, &mut self.weight] {
-            buffer.copy_within(hop.., 0);
-            let kept = buffer.len() - hop;
-            buffer[kept..].fill(0.0);
-        }
+        self.emit(out);
         Ok(())
     }
 }
@@ -318,8 +356,12 @@ mod tests {
     }
 
     fn model() -> Model {
-        let bytes =
-            crate::assets::model(std::env::var_os("HUSHWARD_MODEL").map(Into::into), true).unwrap();
+        let bytes = crate::assets::model(
+            &crate::assets::STUDIO,
+            std::env::var_os("HUSHWARD_MODEL").map(Into::into),
+            true,
+        )
+        .unwrap();
         Model::load(&bytes, Gpu::open(0).unwrap()).unwrap()
     }
 
@@ -386,6 +428,25 @@ mod tests {
             let best = (-6..=6).max_by(|&a, &b| score(a).total_cmp(&score(b)));
             assert_eq!(best, Some(0), "{rate} Hz");
         }
+    }
+
+    #[test]
+    fn silence_is_noticed_until_a_word_enters_the_lookahead() {
+        let timing = Timing {
+            context_ms: 500,
+            hop_ms: 40,
+            lookahead_ms: 20,
+            overlap_ms: 5,
+            reminder_ms: 160,
+        };
+        let mut stream = Stream::new(48000, 24000, timing).unwrap();
+        stream.push(&[0.0001; 1920]);
+        let mut out = Vec::new();
+        stream.rest(&mut out).unwrap();
+        assert!(stream.is_silent());
+        assert_eq!(out, vec![0.0; 1920]);
+        stream.window.last_chunk_mut::<240>().unwrap().fill(0.01);
+        assert!(!stream.is_silent());
     }
 
     #[test]

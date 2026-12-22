@@ -1,6 +1,7 @@
 namespace hushward.win;
 
 pub extern service Win {
+    @target(os: "windows") fn find_module(flags: u32, address: u64, out: u64) -> i32 = "GetModuleHandleExW";
     @target(os: "windows") fn module(name: u64) -> u64 = "GetModuleHandleW";
     @target(os: "windows") fn register_class(class: u64) -> u16 = "RegisterClassExW";
     @target(os: "windows") fn unregister_class(name: u64, instance: u64) -> i32 = "UnregisterClassW";
