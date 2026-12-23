@@ -8,7 +8,6 @@ license = "MIT"
 publish = false
 
 [workspace]
-members = ["engine"]
 
 [dependencies]
 anyhow = "1"

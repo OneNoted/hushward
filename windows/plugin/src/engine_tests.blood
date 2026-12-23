@@ -51,6 +51,18 @@ test "blocks larger than promised are split" {
     }
 }
 
+test "one buffer for both channels is cleaned like mono" {
+    provide { std.Unsafe, Samples, Engine } {
+        let shared = Samples.allocate(BLOCK, 4)
+        defer Samples.free(shared)
+        let engine = Engine.open(11025, 64, false)
+        defer Engine.close(engine)
+        fill(shared, 0.5)
+        Engine.process(engine, shared, .Some(shared), BLOCK, 1.0, false)
+        assert holds_only(shared, [0.0])
+    }
+}
+
 @budget(max_heap_allocs: 0)
 priv fn process_without_heap(engine: u64, left: std.ffi.MutPtr<f32>, offline: bool) needs { std.Unsafe, Engine } {
     Engine.process(engine, left, .None, BLOCK, 0.0, offline)

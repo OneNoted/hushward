@@ -100,9 +100,9 @@ pub fn Engine.status(engine: u64) -> Status needs { Engine } {
 }
 
 pub fn Engine.process(engine: u64, left: std.ffi.MutPtr<f32>, right: Option<std.ffi.MutPtr<f32>>, frames: u64, strength: f32, offline: bool) needs { std.Unsafe, Engine } {
-    if right is .Some(other) && other.raw() == left.raw() { return }
+    let second: Option<std.ffi.MutPtr<f32>> = if right is .Some(other) && other.raw() != left.raw() { right } else { .None }
     let .Some(handle) = share_now(engine) else { return }
-    let _ = handle.room.try_with_mutex { mut room => room.process(left, right, frames, strength.clamp(0.0, 1.0), offline) }
+    let _ = handle.room.try_with_mutex { mut room => room.process(left, second, frames, strength.clamp(0.0, 1.0), offline) }
     handle.release()
 }
 
