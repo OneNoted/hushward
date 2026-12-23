@@ -81,18 +81,6 @@ impl Spectrum {
         Ok(())
     }
 
-    pub fn analyze_one(&mut self, samples: &[f32], out: &mut [f32]) -> Result<()> {
-        for ((v, s), w) in self.time.iter_mut().zip(samples).zip(&self.window) {
-            *v = f64::from(*s) * w;
-        }
-        self.forward
-            .process_with_scratch(&mut self.time, &mut self.freq, &mut self.scratch)?;
-        for (out, value) in out.as_chunks_mut::<2>().0.iter_mut().zip(&self.freq) {
-            *out = [value.re as f32, value.im as f32];
-        }
-        Ok(())
-    }
-
     pub fn synthesize(&mut self, frame: &[f32], sum: &mut [f32], weight: &mut [f32]) -> Result<()> {
         let pairs = frame.as_chunks::<2>().0;
         if pairs.iter().filter(|v| **v == [0.0, 0.0]).count() * 2 > self.bins {

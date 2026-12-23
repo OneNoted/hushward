@@ -373,11 +373,11 @@ impl Pinned {
         })
     }
 
-    pub fn samples_mut(&mut self) -> &mut [f32] {
+    pub fn as_mut(&mut self) -> &mut [f32] {
         unsafe { std::slice::from_raw_parts_mut(self.data, self.len) }
     }
 
-    pub fn samples(&self) -> &[f32] {
+    pub fn as_ref(&self) -> &[f32] {
         unsafe { std::slice::from_raw_parts(self.data, self.len) }
     }
 

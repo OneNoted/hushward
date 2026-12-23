@@ -1,15 +1,15 @@
 use crate::devices::{self, Pick};
-use anyhow::{Context, Result, anyhow, bail};
-use cpal::{
-    Device, ErrorKind, FromSample, I24, Sample, SampleFormat, SizedSample, StreamConfig,
-    traits::{DeviceTrait, StreamTrait},
-};
-use hushward::{
+use crate::{
     model::Model,
     pacer::Pacer,
     resample::Converter,
     stream::{Stream, Timing},
     tune::HOST_RATE,
+};
+use anyhow::{Context, Result, anyhow, bail};
+use cpal::{
+    Device, ErrorKind, FromSample, I24, Sample, SampleFormat, SizedSample, StreamConfig,
+    traits::{DeviceTrait, StreamTrait},
 };
 use ringbuf::{
     HeapCons, HeapProd, HeapRb,

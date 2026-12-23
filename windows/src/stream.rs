@@ -7,7 +7,7 @@ const TOKEN_FRAMES: usize = 4;
 const BAND_BINS: usize = 20;
 const SETTLE_MS: usize = 100;
 const FORGET_MS: f32 = 5000.0;
-pub(crate) const SILENCE: f32 = 0.0005;
+const SILENCE: f32 = 0.0005;
 const VOICE_BINS: std::ops::Range<usize> = 4..40;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -64,7 +64,7 @@ fn scale(bins: &mut [[f32; 2]], by: f32) {
     }
 }
 
-pub(crate) fn blend(dry: &[[f32; 2]], wet: &[[f32; 2]], level: f32, out: &mut [[f32; 2]]) {
+fn blend(dry: &[[f32; 2]], wet: &[[f32; 2]], level: f32, out: &mut [[f32; 2]]) {
     let covered = wet.len();
     out[..covered].copy_from_slice(wet);
     scale(&mut out[..covered], 1.0 / level);
@@ -215,11 +215,6 @@ impl Stream {
         }
     }
 
-    pub fn rest(&mut self, out: &mut Vec<f32>) -> Result<()> {
-        self.advance(self.hop());
-        self.pause(out)
-    }
-
     fn pause(&mut self, out: &mut Vec<f32>) -> Result<()> {
         let (step, size) = (self.spectrum.hop, self.spectrum.size - self.spectrum.lead());
         self.mixed.fill(0.0);
@@ -356,12 +351,8 @@ mod tests {
     }
 
     fn model() -> Model {
-        let bytes = crate::assets::model(
-            &crate::assets::STUDIO,
-            std::env::var_os("HUSHWARD_MODEL").map(Into::into),
-            true,
-        )
-        .unwrap();
+        let bytes =
+            crate::assets::model(std::env::var_os("HUSHWARD_MODEL").map(Into::into)).unwrap();
         Model::load(&bytes, Gpu::open(0).unwrap()).unwrap()
     }
 
@@ -442,7 +433,8 @@ mod tests {
         let mut stream = Stream::new(48000, 24000, timing).unwrap();
         stream.push(&[0.0001; 1920]);
         let mut out = Vec::new();
-        stream.rest(&mut out).unwrap();
+        stream.advance(stream.hop());
+        stream.pause(&mut out).unwrap();
         assert!(stream.is_silent());
         assert_eq!(out, vec![0.0; 1920]);
         stream.window.last_chunk_mut::<240>().unwrap().fill(0.01);

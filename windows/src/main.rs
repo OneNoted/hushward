@@ -1,15 +1,20 @@
+mod assets;
+mod cuda;
 mod devices;
-mod session;
+mod live;
+mod model;
+mod pacer;
+mod resample;
+mod spectrum;
+mod stream;
+mod tune;
 mod wav;
+mod weights;
 
 use anyhow::{Context, Result, ensure};
 use clap::{Args, Parser, Subcommand};
-use hushward::{
-    assets, cuda, model, resample, spectrum,
-    stream::{self, Timing},
-    tune,
-};
 use std::{io::IsTerminal, path::PathBuf, process::ExitCode, time::Instant};
+use stream::Timing;
 
 #[derive(Parser)]
 #[command(
@@ -78,7 +83,7 @@ enum Command {
 
 fn open(cli: &Cli) -> Result<model::Model> {
     let gpu = cuda::Gpu::open(cli.gpu)?;
-    let bytes = assets::model(&assets::STUDIO, cli.model.clone(), false)?;
+    let bytes = assets::model(cli.model.clone())?;
     let started = Instant::now();
     let model = model::Model::load(&bytes, gpu)?;
     eprintln!(
@@ -196,9 +201,9 @@ fn run(cli: &Cli) -> Result<()> {
                 rate, timing.context_ms, timing.hop_ms
             );
             raise_priority();
-            session::run(
+            live::run(
                 &mut model,
-                &session::Options {
+                &live::Options {
                     input: args.input.clone(),
                     output: args.output.clone(),
                     rate,
