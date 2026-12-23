@@ -130,3 +130,18 @@ test "bad samples do not silence what follows" {
         assert wanted > 0.0 && power > wanted * 0.5 && power < wanted * 2.0
     }
 }
+
+@tag("needs-model")
+test "a render after a reset matches a fresh one" {
+    provide { std.sys.Host, hushward.thread.Threads } {
+        let input = hushward.signal.voice(48000, 0.3)
+        let stream = Stream.open(48000, 512, .Light)
+        let first = run(mut stream, input, 512, 1.0)
+        stream.forget()
+        let second = run(mut stream, input, 512, 1.0)
+        assert status_of(stream).gaps == 0
+        stream.close()
+        assert first == second
+        assert first.view_of().any { sample => sample != 0.0 }
+    }
+}
