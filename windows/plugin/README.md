@@ -1,0 +1,57 @@
+# Hushward VST3 plugin
+
+Removes background noise from a microphone inside any 64-bit Windows VST3 host,
+such as Elgato Wave Link. It runs on the CPU and does not use the GPU. Audio
+never leaves your computer.
+
+The plugin, its window and its audio engine are written in
+[Blood](https://github.com/anomalyco/blood). The noise removal is NVIDIA's
+[Real-time RE-USE](https://huggingface.co/nvidia/Real-time_RE-USE) model.
+
+**Non-commercial use only.** NVIDIA released the model under the
+[NSCLv1 licence](https://github.com/NVlabs/HMAR/blob/main/LICENSE), which does
+not allow commercial use.
+
+## Install
+
+You need Windows 10 or 11 and a processor with AVX2 (Intel from 2013, AMD from
+2015).
+
+1. Copy the `Hushward.vst3` folder to `C:\Program Files\Common Files\VST3`.
+2. Restart Wave Link, or rescan plugins in your host.
+3. Add Hushward as the first effect on your microphone. Turn other noise
+   removers off.
+
+The first start downloads the model (54 MB) from NVIDIA. Until it is ready, your
+microphone passes through unchanged.
+
+## Use
+
+- **Strength** mixes the cleaned sound with the original.
+- **Light** uses less CPU and adds about 64 ms of delay. **Best** cleans
+  better and adds about 68 ms. Your host may add its own buffer on top.
+- The switch at the top right turns Hushward off without changing the delay.
+
+The line at the bottom shows what the plugin is doing and how much of one CPU
+core it uses. If your PC is too busy, Hushward lets the original sound through
+for that moment, and switches to a smaller version of the model if it keeps
+happening.
+
+## Build
+
+You need Linux with `blood` 0.0.19, `clang` and `zig`. Run
+`./build-windows.sh`. The plugin lands in `dist/Hushward.vst3`.
+
+```sh
+blood test
+blood build hushward.plugin --emit cdylib -o Hushward.so
+```
+
+The second command builds the plugin for Linux without its window, which is
+enough for [pluginval](https://github.com/Tracktion/pluginval).
+
+## Licences
+
+Hushward is [MIT](../../LICENSE). The model is not included here and has its own
+non-commercial licence, above. VST is a registered trademark of Steinberg Media
+Technologies GmbH.

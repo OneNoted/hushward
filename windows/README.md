@@ -4,6 +4,9 @@ Removes background noise from your microphone in real time, on an NVIDIA GPU.
 It runs NVIDIA's own [RE-USE](https://huggingface.co/nvidia/NVIDIA-NemotronLabs-RE-USE)
 speech model at full precision. Audio never leaves your computer.
 
+To use Hushward inside Elgato Wave Link or another VST3 host instead, see the
+[plugin](plugin/README.md).
+
 ## Use
 
 You need Windows 10 or 11, an RTX 20-series or newer GPU with a current driver,
