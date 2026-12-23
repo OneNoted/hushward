@@ -111,3 +111,17 @@ test "engines close while another thread processes" {
 test "engines close during an offline render" {
     provide { std.Unsafe, Samples, Engine, std.tasks.PoolTasks } { check_overlap(48000, 4, 150_000_000, true) }
 }
+
+@tag("needs-model")
+test "offline renders finish with blocks longer than the buffers" {
+    provide { std.Unsafe, Samples, Engine } {
+        let count: u64 = 32768
+        let left = Samples.allocate(count, 4)
+        defer Samples.free(left)
+        let engine = Engine.open(16000, count.to_u32(), true)
+        defer Engine.close(engine)
+        for _ in 0..3u64 { Engine.process(engine, left, .None, count, 1.0, true) }
+        let status = Engine.status(engine)
+        assert status.state == READY && status.gaps == 0
+    }
+}

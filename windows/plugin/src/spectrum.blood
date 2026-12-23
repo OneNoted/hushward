@@ -6,6 +6,8 @@ priv fn even(n: u64) -> u64 { n + n % 2 }
 
 pub fn window_size(rate: u32) -> u64 { even(320 * rate.to_u64() / 8000) }
 
+pub fn delay(rate: u32) -> u64 { std.num.min(OVERLAP * even(40 * rate.to_u64() / 8000), window_size(rate) / 2) }
+
 priv fn rising(i: u64, steps: u64) -> f64 { 0.5 - 0.5 * (std.f64.PI * i.to_f64() / steps.to_f64()).cos() }
 
 pub struct Spectrum {
@@ -19,7 +21,7 @@ pub struct Spectrum {
 pub fn Spectrum.new(rate: u32) -> Spectrum {
     let size = window_size(rate)
     let half = size / 2
-    let rise = std.num.min(OVERLAP * even(40 * rate.to_u64() / 8000), half)
+    let rise = delay(rate)
     let lead = half - rise
     let window = [rising(i, half) for i in 0..size]
     Spectrum {

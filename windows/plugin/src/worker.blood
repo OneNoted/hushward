@@ -12,6 +12,8 @@ pub struct Link {
     pub stop: Atomic<bool>
     pub offline: Atomic<bool>
     pub idle: Atomic<bool>
+    pub is_paused: Atomic<bool>
+    pub block: u64
     pub micros: Atomic<u32>
     pub gaps: Atomic<u32>
     pub layers: Atomic<u32>
@@ -20,12 +22,15 @@ pub struct Link {
     pub output: hushward.ring.Ring
 }
 
-pub fn Link.new(capacity: u64) -> Link {
+pub fn Link.new(rate: u32, block: u64) -> Link {
+    let capacity = std.num.max(rate, 1).to_u64() * 2 + block * 4
     Link {
         state: Atomic.new(hushward.engine.LOADING),
         stop: Atomic.new(false),
         offline: Atomic.new(false),
         idle: Atomic.new(false),
+        is_paused: Atomic.new(true),
+        block,
         micros: Atomic.new(0u32),
         gaps: Atomic.new(0u32),
         layers: Atomic.new(0u32),
@@ -45,12 +50,25 @@ pub fn Link.status(link: Link) -> hushward.engine.Status {
 }
 
 pub fn Link.is_serving(link: Link) -> bool {
-    !link.stop.load(.Acquire) && link.state.load(.Acquire) == hushward.engine.READY
+    !link.stop.load(.Acquire) && link.state.load(.SeqCst) == hushward.engine.READY
 }
 
 pub fn Link.is_preparing(link: Link) -> bool {
     let state = link.state.load(.Acquire)
     !link.stop.load(.Acquire) && (state == hushward.engine.LOADING || state == hushward.engine.RESTART)
+}
+
+pub fn Link.restart(link: Link) { link.state.store(hushward.engine.RESTART, .SeqCst) }
+
+pub fn Link.pause(link: Link) {
+    if !link.is_paused.swap(true, .SeqCst) { link.wake.release(1) }
+}
+
+pub fn Link.resume(link: Link) -> bool {
+    link.is_paused.store(false, .SeqCst)
+    let serving = link.is_serving()
+    if !serving { link.pause() }
+    serving
 }
 
 pub fn Link.request_stop(link: Link) {
@@ -71,7 +89,7 @@ pub fn Worker.release(move worker: Worker) {
     Shared.release(move link)
 }
 
-pub fn Worker.run(move worker: Worker) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, hushward.thread.Threads } {
+pub fn Worker.run(move worker: Worker) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Random, std.sys.Clock, hushward.thread.Threads } {
     let Worker { link, rate, mode } = move worker
     link.with { l =>
         let finished: Option<()> = try work(l, rate, mode)
@@ -80,21 +98,23 @@ pub fn Worker.run(move worker: Worker) needs { std.sys.Fs, std.sys.Env, std.sys.
     Shared.release(move link)
 }
 
-priv fn work(link: Link, rate: u32, mode: Mode) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, hushward.thread.Threads } fails { hushward.assets.Error, hushward.weights.Error, std.sys.IoError } {
-    let bytes = hushward.assets.load_model()?
+priv fn work(link: Link, rate: u32, mode: Mode) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Random, std.sys.Clock, hushward.thread.Threads } fails { hushward.assets.Error, hushward.weights.Error, std.sys.IoError, std.os.Errno } {
+    let bytes = hushward.assets.load_model(link.stop)?
     let weights = hushward.weights.Weights.parse(bytes)?
     let choices = mode.layers()
     let choice: u64 = 0
     hushward.thread.raise_priority()
     while !link.stop.load(.Acquire) {
         let live = hushward.live.Live.load(weights, choices[choice], rate)?
+        while !link.is_paused.load(.SeqCst) {
+            if link.stop.load(.Acquire) { return }
+            let _ = link.wake.acquire_timeout(1, std.time.millis(20))
+        }
         link.input.clear()
         link.layers.store(choices[choice].to_u32(), .Relaxed)
-        link.state.store(hushward.engine.READY, .Release)
-        if is_too_slow(link, mut live, mode, choice + 1 < choices.len()) {
-            choice += 1
-            link.state.store(hushward.engine.RESTART, .Release)
-        }
+        link.state.store(hushward.engine.READY, .SeqCst)
+        if is_too_slow(link, mut live, mode, choice + 1 < choices.len()) { choice += 1 }
+        link.restart()
     }
 }
 
@@ -103,10 +123,11 @@ priv fn is_too_slow(link: Link, mut live: hushward.live.Live, mode: Mode, spare:
     let raw = Vec.filled(hop, 0.0f32)
     let clean = Vec.filled(hop, 0.0f32)
     let late: f32 = 0.0
+    let overdue = 3 * hop + 2 * link.block
     while link.is_serving() {
         let offline = link.offline.load(.Acquire)
         let waiting = link.input.len()
-        if !offline && waiting >= 4 * hop {
+        if !offline && waiting >= overdue {
             let lost = (waiting / hop - 1) * hop
             link.input.skip(lost)
             let _ = link.output.push(lost, { _ => std.f32.NAN })

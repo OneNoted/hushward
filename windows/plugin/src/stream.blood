@@ -3,6 +3,8 @@ namespace hushward.stream
 const LOWEST_RATE: u32 = 16000
 const HIGHEST_RATE: u32 = 192000
 const LOAD_LIMIT_NS: u64 = 120_000_000_000
+const STEP_LIMIT_NS: u64 = 10_000_000_000
+const LOUDEST: f32 = 16.0
 
 pub fn latency(rate: u32, block: u32, mode: hushward.worker.Mode) -> u32 {
     (hushward.spectrum.window_size(rate) + mode.compute_ms() * rate.to_u64() / 1000).to_u32() + block
@@ -25,7 +27,7 @@ pub linear struct Stream {
 
 pub fn Stream.open(rate: u32, block: u32, mode: hushward.worker.Mode) -> Stream needs { hushward.thread.Threads } {
     let delay = latency(rate, block, mode).to_u64()
-    let link = Shared.new(hushward.worker.Link.new(std.num.max(rate, 1).to_u64() * 2))
+    let link = Shared.new(hushward.worker.Link.new(rate, block.to_u64()))
     let thread = if rate >= LOWEST_RATE && rate <= HIGHEST_RATE {
         hushward.thread.start(hushward.worker.Worker.new(link.share(), rate, mode))
     } else {
@@ -36,7 +38,7 @@ pub fn Stream.open(rate: u32, block: u32, mode: hushward.worker.Mode) -> Stream 
         link: move link,
         thread: move thread,
         mixer: Mixer {
-            aligner: hushward.align.Aligner.new(delay, hushward.spectrum.window_size(rate) / 2),
+            aligner: hushward.align.Aligner.new(delay, hushward.spectrum.delay(rate)),
             left: Vec.filled(delay, 0.0),
             right: Vec.filled(delay, 0.0),
             ramp: 200.0 / rate.to_f32(),
@@ -72,14 +74,21 @@ priv fn Mixer.process(mut m: Mixer, link: hushward.worker.Link, mut left: [f32],
     let frames = left.len()
     link.offline.store(offline, .Release)
     link.idle.store(strength <= 0.0, .Relaxed)
-    if offline { wait_for_model(link) }
-    if link.is_serving() {
-        if m.aligner.start(m.position) { link.output.clear() }
-        let pushed = link.input.push(frames, { i => if right.is_empty() { left[i] } else { (left[i] + right[i]) * 0.5 } })
-        if pushed < frames { link.state.store(hushward.engine.RESTART, .Release) }
-        link.wake.release(1)
-    } else {
+    keep_finite(mut left)
+    keep_finite(mut right)
+    if !link.is_serving() {
         m.aligner.stop()
+        link.pause()
+    }
+    if offline { wait_for_model(link) }
+    if link.is_serving() && (m.aligner.is_running() || link.resume()) {
+        if m.aligner.start(m.position) { link.output.clear() }
+        let pushed = link.input.push(frames, { i =>
+            let sample = if right.is_empty() { left[i] } else { left[i] * 0.5 + right[i] * 0.5 }
+            sample.clamp(-LOUDEST, LOUDEST)
+        })
+        if pushed < frames { link.restart() }
+        link.wake.release(1)
     }
     let missing = false
     for i in 0..frames {
@@ -98,9 +107,16 @@ priv fn Mixer.process(mut m: Mixer, link: hushward.worker.Link, mut left: [f32],
 }
 
 priv fn Mixer.wait_for_audio(m: Mixer, link: hushward.worker.Link, position: u64) needs { std.sys.Clock } {
+    if !m.aligner.is_starved(position, link.output) { return }
+    let deadline = std.sys.Clock.now() + STEP_LIMIT_NS
     while m.aligner.is_starved(position, link.output) && link.is_serving() {
+        if std.sys.Clock.now() > deadline { link.restart() }
         std.sys.Clock.sleep(std.time.nanos(200_000))
     }
+}
+
+priv fn keep_finite(mut samples: [f32]) {
+    for sample in mut samples { if !sample.is_finite() { sample = 0.0 } }
 }
 
 priv fn blend(dry: f32, wet: Option<f32>, mix: f32) -> f32 {

@@ -41,6 +41,7 @@ pub const AUDIO: i32 = 0
 pub const INPUT: i32 = 0
 pub const FLOAT32: i32 = 0
 pub const OFFLINE: i32 = 2
+pub const LARGEST_BLOCK: i32 = 0x100000
 pub const DEFAULT_ACTIVE: u32 = 1
 pub const MANY_INSTANCES: i32 = 0x7FFFFFFF
 pub const UNICODE: i32 = 16

@@ -73,7 +73,7 @@ priv struct History {
     at: u64 = 0
 }
 
-priv fn new_history(positions: u64, width: u64, depth: u64) -> History {
+priv fn History.new(positions: u64, width: u64, depth: u64) -> History {
     let frame = (positions + 2) * width
     History { data: Vec.filled(frame * depth, 0.0), frame, width, depth }
 }
@@ -151,7 +151,7 @@ priv fn load_dense(w: hushward.weights.Weights, name: str, positions: u64) -> De
             norm: load_curved_norm(w, "$layer.2.norm", "$layer.3")?,
         })
     }
-    DenseBlock { layers: move layers, past: [new_history(positions, WIDTH, DEPTH) for _ in 0..4u64] }
+    DenseBlock { layers: move layers, past: [History.new(positions, WIDTH, DEPTH) for _ in 0..4u64] }
 }
 
 priv fn DenseBlock.run(mut block: DenseBlock, mut x: [f32]) {
@@ -419,8 +419,8 @@ priv fn load_decoder(w: hushward.weights.Weights, name: str, heads: [str], rows:
         widen_norm: load_curved_norm(w, "$name.up_conv1.1.norm", "$name.up_conv1.2")?,
         smooth: load_conv(w, "$name.up_conv2.0.conv", Shape { taps: 3 })?,
         smooth_norm: load_curved_norm(w, "$name.up_conv2.1.norm", "$name.up_conv2.2")?,
-        narrow: new_history(rows, WIDTH, 1),
-        wide: new_history(2 * rows, WIDTH, 3),
+        narrow: History.new(rows, WIDTH, 1),
+        wide: History.new(2 * rows, WIDTH, 3),
         heads: move loaded,
         x: Vec.filled(rows * WIDTH, 0.0),
         pairs: Vec.filled(rows * 2 * WIDTH, 0.0),
@@ -485,11 +485,11 @@ pub fn Model.load(w: hushward.weights.Weights, layers: u64, bins: u64) -> Model 
     Model {
         enter: load_conv(w, "$first.0", Shape { inputs: 2, taps: 3, span: 3 })?,
         enter_norm: load_curved_norm(w, "$first.1.norm", "$first.2")?,
-        input: new_history(positions, 2, 3),
+        input: History.new(positions, 2, 3),
         dense: load_dense(w, "dense_encoder.dense_block", positions)?,
         reduce: load_conv(w, "$last.0", Shape { span: 3 })?,
         reduce_norm: load_curved_norm(w, "$last.1.norm", "$last.2")?,
-        encoded: new_history(positions, WIDTH, 1),
+        encoded: History.new(positions, WIDTH, 1),
         stages: move stages,
         level: load_decoder(w, "mask_decoder_list.$exit", ["final_conv"], rows)?,
         turn: load_decoder(w, "phase_decoder_list.$exit", ["phase_conv_r", "phase_conv_i"], rows)?,

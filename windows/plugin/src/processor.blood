@@ -89,7 +89,7 @@ pub fn processor_setup(this: std.ffi.Ptr<hushward.object.Interface>, request: st
     provide { std.Unsafe } {
         let setup = request.read()
         if setup.sample_size != hushward.vst3.FLOAT32 { return hushward.vst3.Outcome.False.code() }
-        if setup.block <= 0 || !(setup.rate >= 1.0 && setup.rate <= 1000000.0) { return hushward.vst3.Outcome.InvalidArgument.code() }
+        if setup.block <= 0 || setup.block > hushward.vst3.LARGEST_BLOCK || !(setup.rate >= 1.0 && setup.rate <= 1000000.0) { return hushward.vst3.Outcome.InvalidArgument.code() }
         with(this, |plugin| {
             plugin.block.store(setup.block.to_u32(), .Relaxed)
             plugin.rate.store((setup.rate + 0.5).to_u32(), .Relaxed)

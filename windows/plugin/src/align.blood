@@ -21,6 +21,8 @@ pub fn Aligner.start(mut a: Aligner, position: u64) -> bool {
 
 pub fn Aligner.stop(mut a: Aligner) { a.base = .None }
 
+pub fn Aligner.is_running(a: Aligner) -> bool { a.base.is_some() }
+
 pub fn Aligner.is_settled(a: Aligner, position: u64) -> bool {
     if a.base is .Some(base) { position >= base + a.latency } else { false }
 }

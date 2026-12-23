@@ -10,6 +10,7 @@ pub struct Status { pub state: u32 = LOADING, pub micros: u32 = 0, pub gaps: u32
 
 pub bundle Engine = { hushward.thread.Threads, std.sys.Clock.Live }
 
+const LARGEST_PIECE: u32 = 2048
 const CLOSE_LIMIT_NS: u64 = 5_000_000_000
 
 const KEY: std.hot.BoxKey<Handle> = std.hot.box_key<Handle>()
@@ -69,7 +70,7 @@ priv fn mode(light: bool) -> hushward.worker.Mode { if light { .Light } else { .
 pub fn Engine.latency(rate: u32, block: u32, light: bool) -> u32 { hushward.stream.latency(rate, block, mode(light)) }
 
 pub fn Engine.open(rate: u32, block: u32, light: bool) -> u64 needs { Engine } {
-    let size = std.num.max(block, 1).to_u64()
+    let size = std.num.clamp(block, 1, LARGEST_PIECE).to_u64()
     let stream = hushward.stream.Stream.open(rate, block, mode(light))
     let handle = Handle {
         link: stream.link(),
@@ -88,8 +89,15 @@ pub fn Engine.close(engine: u64) needs { Engine } {
     let .Some(handle) = retire(engine) else { return }
     handle.link.with { link => link.request_stop() }
     let deadline = std.sys.Clock.now() + CLOSE_LIMIT_NS
-    while handle.room.strong_count() > 1 && std.sys.Clock.now() < deadline { std.sys.Clock.sleep(std.time.millis(1)) }
+    while handle.room.strong_count() > 1 {
+        if std.sys.Clock.now() > deadline { return abandon(move handle) }
+        std.sys.Clock.sleep(std.time.millis(1))
+    }
     handle.release()
+}
+
+priv fn abandon(move handle: Handle) needs { Engine } {
+    if std.hot.try_box_new_shared(move handle) is .Err(refused) { refused.release() }
 }
 
 pub fn Engine.status(engine: u64) -> Status needs { Engine } {

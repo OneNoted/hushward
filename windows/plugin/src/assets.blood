@@ -4,11 +4,14 @@ const FILE: str = "realtime.safetensors"
 const SHA256: str = "6eac4e8cc721f99a22cde7eac3c9f8e2826ced5dc8a4234fd1977de1ec0d3ade"
 const URL: str = "https://huggingface.co/nvidia/Real-time_RE-USE/resolve/4c0c186272ca853cd18d832fc5c28777b62f32d1/model.safetensors"
 
+const POLL_NS: u64 = 50_000_000
+
 @derive(Eq, Show)
 pub enum Error {
     NoDataFolder
     WrongFile { path: str }
     DownloadFailed
+    Stopped
 }
 
 priv fn data_folder() -> str needs { std.sys.Env } fails { Error } {
@@ -22,9 +25,7 @@ priv fn data_folder() -> str needs { std.sys.Env } fails { Error } {
 
 priv fn read_verified(path: str) -> Vec<u8> needs { std.sys.Fs } fails { Error, std.sys.IoError } {
     let bytes = std.sys.Fs.read(path)?
-    let digest = std.bytes.Bytes.new()
-    for byte in std.crypto.sha256(bytes) { digest.push_hex(byte.to_u64(), 2, .Lower) }
-    if digest.view_of() != std.bytes.of_str(SHA256).view_of() { fail .WrongFile { path: path.clone() } }
+    if std.enc.hex_32(std.crypto.sha256(bytes)) != SHA256 { fail .WrongFile { path: path.clone() } }
     bytes
 }
 
@@ -36,27 +37,39 @@ priv fn curl() -> str needs { std.sys.Env } {
     }
 }
 
-priv fn download(path: str) needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { Error, std.sys.IoError } {
-    let partial = "$path.${std.sys.Process.pid()}.part"
-    errdefer { let _ = try std.sys.Fs.remove(partial) }
+priv fn wait_for_exit(command: std.sys.Command, stop: Atomic<bool>) -> std.sys.Exit needs { std.sys.Process } fails { Error, std.sys.IoError } {
+    let child = std.sys.spawn_io(command, std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, ..std.sys.SpawnOptions.piped() })?
+    let finished = false
+    while !finished {
+        if stop.load(.Acquire) {
+            child.abort()
+            fail .Stopped
+        }
+        finished = try { child.wait_within(POLL_NS)?.is_some() } catch { std.sys.IoError { .. } => true }
+    }
+    child.close_exit()?
+}
+
+priv fn download(path: str, stop: Atomic<bool>) -> Vec<u8> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Random } fails { Error, std.sys.IoError, std.os.Errno } {
+    let partial = "$path.${std.enc.hex_str(std.sys.Random.bytes(8)?)}.part"
+    defer { let _ = try std.sys.Fs.remove(partial) }
     let command = std.sys.command(curl())
-    command.stdout = .Null
-    command.stderr = .Null
     for argument in ["--fail", "--silent", "--location", "--retry", "2", "--proto", "=https", "--connect-timeout", "15", "--max-time", "600", "--output", partial.clone(), URL] {
         std.sys.arg(mut command, argument)
     }
-    if !(std.sys.Process.run_status(command)?.status is .Code(0)) { fail .DownloadFailed }
-    let _ = read_verified(partial)?
-    std.sys.Fs.rename(partial, path)?
+    if !(wait_for_exit(command, stop)? is .Code(0)) { fail .DownloadFailed }
+    let bytes = read_verified(partial)?
+    let saved: Option<()> = try std.sys.Fs.rename(partial, path)
+    if saved.is_none() { let _ = read_verified(path)? }
+    bytes
 }
 
-pub fn load_model() -> Vec<u8> needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { Error, std.sys.IoError } {
+pub fn load_model(stop: Atomic<bool>) -> Vec<u8> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Random } fails { Error, std.sys.IoError, std.os.Errno } {
     if std.sys.Env.var_non_empty("HUSHWARD_REALTIME_MODEL") is .Some(chosen) { return read_verified(chosen)? }
     let folder = std.path.join(data_folder()?, "hushward")
     let path = std.path.join(folder, FILE)
-    if !std.sys.Fs.exists(path)? {
-        std.sys.Fs.make_dir_all(folder)?
-        download(path)?
-    }
-    read_verified(path)?
+    let cached: Option<Vec<u8>> = try read_verified(path)
+    if move cached is .Some(bytes) { return move bytes }
+    std.sys.Fs.make_dir_all(folder)?
+    download(path, stop)?
 }

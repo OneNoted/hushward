@@ -2,10 +2,10 @@ namespace hushward.fourier
 
 priv struct Line { re: Vec<f64>, im: Vec<f64> }
 
-priv fn new_line(size: u64) -> Line { Line { re: Vec.filled(size, 0.0), im: Vec.filled(size, 0.0) } }
+priv fn Line.new(size: u64) -> Line { Line { re: Vec.filled(size, 0.0), im: Vec.filled(size, 0.0) } }
 
 priv fn circle(steps: u64, count: u64) -> Line {
-    let line = new_line(count)
+    let line = Line.new(count)
     for i in 0..count {
         let (sin, cos) = (std.f64.TAU * i.to_f64() / steps.to_f64()).sin_cos()
         line.re[i] = cos
@@ -46,8 +46,8 @@ pub fn Fourier.new(size: u64) -> Fourier requires size >= 2 && size % 2 == 0 {
         radices: factors(half),
         roots: circle(half, half),
         turns: circle(size, half + 1),
-        line: new_line(half),
-        spare: new_line(half),
+        line: Line.new(half),
+        spare: Line.new(half),
     }
 }
 
