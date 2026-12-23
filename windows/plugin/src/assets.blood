@@ -81,7 +81,12 @@ priv fn download(stop: Atomic<bool>) -> Vec<u8> needs { std.sys.Env, std.sys.Pro
             child.abort()
             fail .Stopped
         }
-        is_done = try { child.wait_within(POLL_NS)?.is_some() } catch { std.sys.IoError { .. } => true }
+        is_done = try { child.wait_within(POLL_NS)?.is_some() } catch {
+            std.sys.IoError { kind, path } => {
+                child.abort()
+                fail std.sys.IoError { kind, path }
+            },
+        }
     }
     let output = child.close()?
     match output.status {
