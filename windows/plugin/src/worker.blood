@@ -1,6 +1,6 @@
 namespace hushward.worker
 
-const RETRY_NS: u64 = 30_000_000_000
+const RETRY_SECONDS: i64 = 30
 
 @derive(Copy, Eq, Show)
 pub enum Mode { Best, Light }
@@ -125,14 +125,9 @@ priv fn fetch(link: Link) -> Option<Vec<u8>> needs { std.sys.Fs, std.sys.Env, st
             hushward.assets.Error.WrongFile { size } => report(link, .File, "got $size bytes"),
             std.sys.IoError { kind, path } => report(link, .File, "$path: ${kind.message()}"),
         }
-        link.rest(RETRY_NS)
+        let _ = link.wake.acquire_timeout(1, std.time.seconds(RETRY_SECONDS))
     }
     .None
-}
-
-priv fn Link.rest(link: Link, time_ns: u64) needs { std.sys.Clock } {
-    let end = std.sys.Clock.now() + time_ns
-    while !link.stop.load(.Acquire) && std.sys.Clock.now() < end { let _ = link.wake.acquire_timeout(1, std.time.millis(200)) }
 }
 
 priv fn work(link: Link, weights: hushward.weights.Weights, rate: u32, mode: Mode) needs { std.sys.Clock, hushward.thread.Threads } fails { hushward.weights.Error } {

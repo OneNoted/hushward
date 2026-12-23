@@ -45,7 +45,7 @@ priv fn curl() -> str needs { std.sys.Env } {
 
 priv fn start_download() -> std.sys.IoChild needs { std.sys.Env, std.sys.Process } fails { Error } {
     let command = std.sys.command(curl())
-    for argument in ["--fail", "--silent", "--show-error", "--location", "--proto", "=https", "--connect-timeout", "15", "--max-time", "600", URL] {
+    for argument in ["--fail", "--silent", "--show-error", "--location", "--proto", "=https", "--connect-timeout", "15", "--speed-limit", "1000", "--speed-time", "30", "--max-time", "600", "--write-out", "", URL] {
         std.sys.arg(mut command, argument)
     }
     let options = std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Capture, ..std.sys.SpawnOptions.piped() }
@@ -64,13 +64,24 @@ priv fn download(stop: Atomic<bool>) -> Vec<u8> needs { std.sys.Env, std.sys.Pro
         }
         let count = try { child.read_stdout_within(mut bytes, POLL_NS)? } catch {
             std.sys.IoError { kind: .TimedOut, .. } => continue,
-            std.sys.IoError { .. } => 0,
+            std.sys.IoError { kind, path } => {
+                child.abort()
+                fail std.sys.IoError { kind, path }
+            },
         }
         if count == 0 || bytes.len() > SIZE { break }
     }
     if bytes.len() > SIZE {
         child.abort()
         fail .WrongFile { size: bytes.len() }
+    }
+    let is_done = false
+    while !is_done {
+        if stop.load(.Acquire) {
+            child.abort()
+            fail .Stopped
+        }
+        is_done = try { child.wait_within(POLL_NS)?.is_some() } catch { std.sys.IoError { .. } => true }
     }
     let output = child.close()?
     match output.status {

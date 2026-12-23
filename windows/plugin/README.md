@@ -37,9 +37,9 @@ yourself and save it as `%LOCALAPPDATA%\hushward\realtime.safetensors`.
 ## Use
 
 - **Strength** mixes the cleaned sound with the original.
-- **Best** is the default and adds about 68 ms of delay. **Light** uses less CPU
-  and adds about 64 ms, but lets more heavy breathing through. Your host may add
-  its own buffer on top.
+- **Best** is the default and adds 60 to 68 ms of delay, depending on your host.
+  **Light** uses less CPU and adds 4 ms less, but lets more heavy breathing
+  through. The window shows the exact delay.
 - The switch at the top right turns Hushward off without changing the delay.
 
 The line at the bottom shows what the plugin is doing and how much of one CPU
