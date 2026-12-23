@@ -97,8 +97,15 @@ pub fn component_routing(this: std.ffi.Ptr<hushward.object.Interface>, input: Op
 
 @c_fn("hw_component_activate_bus")
 pub fn component_activate_bus(this: std.ffi.Ptr<hushward.object.Interface>, media: i32, direction: i32, index: i32, active: u8) -> i32 {
-    let known = media == hushward.vst3.AUDIO && index == 0
-    (if known { hushward.vst3.Outcome.Ok } else { hushward.vst3.Outcome.InvalidArgument }).code()
+    if media != hushward.vst3.AUDIO || index != 0 { return hushward.vst3.Outcome.InvalidArgument.code() }
+    provide { std.Unsafe } {
+        with(this, |plugin| if direction == hushward.vst3.INPUT {
+            plugin.is_listening.store(active != 0, .Relaxed)
+        } else {
+            plugin.is_sounding.store(active != 0, .Relaxed)
+        })
+    }
+    hushward.vst3.Outcome.Ok.code()
 }
 
 @c_fn("hw_component_set_active")

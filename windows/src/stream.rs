@@ -217,6 +217,7 @@ impl Stream {
 
     fn pause(&mut self, out: &mut Vec<f32>) -> Result<()> {
         let (step, size) = (self.spectrum.hop, self.spectrum.size - self.spectrum.lead());
+        self.loudest *= self.fade;
         self.mixed.fill(0.0);
         for t in 0..self.hop_frames {
             let range = t * step..t * step + size;
@@ -433,9 +434,11 @@ mod tests {
         let mut stream = Stream::new(48000, 24000, timing).unwrap();
         stream.push(&[0.0001; 1920]);
         let mut out = Vec::new();
+        stream.loudest = 1.0;
         stream.advance(stream.hop());
         stream.pause(&mut out).unwrap();
         assert!(stream.is_silent());
+        assert!(stream.loudest < 1.0);
         assert_eq!(out, vec![0.0; 1920]);
         stream.window.last_chunk_mut::<240>().unwrap().fill(0.01);
         assert!(!stream.is_silent());

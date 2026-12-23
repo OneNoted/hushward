@@ -17,6 +17,9 @@ pub struct Plugin {
     priv state: Atomic<u32>
     priv micros: Atomic<u32>
     priv gaps: Atomic<u32>
+    priv is_fresh: Atomic<bool>
+    priv is_listening: Atomic<bool>
+    priv is_sounding: Atomic<bool>
 }
 
 @derive(Copy)
@@ -40,6 +43,9 @@ pub fn Plugin.new() -> Plugin {
         state: Atomic.new(0),
         micros: Atomic.new(0),
         gaps: Atomic.new(0),
+        is_fresh: Atomic.new(false),
+        is_listening: Atomic.new(true),
+        is_sounding: Atomic.new(true),
     }
 }
 

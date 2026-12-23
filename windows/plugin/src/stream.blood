@@ -16,6 +16,7 @@ priv struct Mixer {
     right: Vec<f32>
     position: u64 = 0
     mix: f32 = 0.0
+    quiet_until: u64 = 0
     ramp: f32
 }
 
@@ -61,6 +62,8 @@ pub fn Stream.process(mut s: Stream, mut left: [f32], mut right: [f32], strength
     s.mixer.process_with(s.link, mut left, mut right, strength, offline)
 }
 
+pub fn Stream.forget(mut s: Stream) { s.mixer.quiet_until = s.mixer.position + s.mixer.left.len() }
+
 priv fn Mixer.process_with(mut m: Mixer, link: Shared<hushward.worker.Link>, mut left: [f32], mut right: [f32], strength: f32, offline: bool) needs { std.sys.Clock } {
     link.with { l => m.process(l, mut left, mut right, strength, offline) }
 }
@@ -99,8 +102,9 @@ priv fn Mixer.process(mut m: Mixer, link: hushward.worker.Link, mut left: [f32],
         m.mix += (target - m.mix).clamp(-m.ramp, m.ramp)
         missing = missing || wet.is_none()
         let slot = at % m.left.len()
-        left[i] = blend(std.mem.replace(mut m.left[slot], left[i]), wet, m.mix)
-        if !right.is_empty() { right[i] = blend(std.mem.replace(mut m.right[slot], right[i]), wet, m.mix) }
+        let volume = if at < m.quiet_until { 0.0 } else { 1.0 }
+        left[i] = volume * blend(std.mem.replace(mut m.left[slot], left[i]), wet, m.mix)
+        if !right.is_empty() { right[i] = volume * blend(std.mem.replace(mut m.right[slot], right[i]), wet, m.mix) }
     }
     if missing && m.aligner.is_settled(m.position) { let _ = link.gaps.fetch_add(1, .Relaxed) }
     m.position += frames

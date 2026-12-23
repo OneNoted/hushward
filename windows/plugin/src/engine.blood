@@ -114,6 +114,12 @@ pub fn Engine.process(engine: u64, left: std.ffi.MutPtr<f32>, right: Option<std.
     handle.release()
 }
 
+pub fn Engine.reset(engine: u64) needs { Engine } {
+    let .Some(handle) = share_now(engine) else { return }
+    let _ = handle.room.try_with_mutex { mut room => room.stream.forget() }
+    handle.release()
+}
+
 priv fn read(from: std.ffi.MutPtr<f32>, at: u64, mut to: [f32]) needs { std.Unsafe } {
     for i in 0..to.len() { to[i] = from.read_at(at + i) }
 }

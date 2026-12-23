@@ -63,6 +63,28 @@ test "one buffer for both channels is cleaned like mono" {
     }
 }
 
+test "a reset forgets the sound from before" {
+    provide { std.Unsafe, Samples, Engine } {
+        let left = Samples.allocate(BLOCK, 4)
+        defer Samples.free(left)
+        let engine = Engine.open(11025, 64, false)
+        defer Engine.close(engine)
+        let blocks = Engine.latency(11025, 64, false).to_u64() / BLOCK + 2
+        for _ in 0..blocks {
+            fill(left, 0.5)
+            Engine.process(engine, left, .None, BLOCK, 1.0, false)
+        }
+        assert holds_only(left, [0.5])
+        Engine.reset(engine)
+        for _ in 0..blocks {
+            fill(left, 0.25)
+            Engine.process(engine, left, .None, BLOCK, 1.0, false)
+            assert holds_only(left, [0.0, 0.25])
+        }
+        assert holds_only(left, [0.25])
+    }
+}
+
 @budget(max_heap_allocs: 0)
 priv fn process_without_heap(engine: u64, left: std.ffi.MutPtr<f32>, offline: bool) needs { std.Unsafe, Engine } {
     Engine.process(engine, left, .None, BLOCK, 0.0, offline)
