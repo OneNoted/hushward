@@ -1,0 +1,18 @@
+namespace hushward.fault
+
+const ALL: [Fault; 9] = [
+    .None, .Rate, .Thread, .Downloader, .Connection, .Download { exit: 0 }, .Download { exit: 255 }, .File, .Model,
+]
+
+test "every reason survives the trip to the window" {
+    for fault in ALL { assert Fault.from_code(fault.code()) == fault }
+}
+
+test "every reason fits the status line" {
+    for fault in ALL { assert fault.describe().len() <= 34 }
+}
+
+test "curl's network errors read as no connection" {
+    assert Fault.from_curl(6) == .Connection
+    assert Fault.from_curl(35) == .Download { exit: 35 }
+}

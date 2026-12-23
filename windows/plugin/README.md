@@ -25,6 +25,15 @@ You need Windows 10 or 11 and a processor with AVX2 (Intel from 2013, AMD from
 The first start downloads the model (54 MB) from NVIDIA. Until it is ready, your
 microphone passes through unchanged.
 
+If the download fails, the line at the bottom of the window says why, and
+Hushward tries again every 30 seconds. `log.txt` has the details, in
+`%LOCALAPPDATA%\hushward`. Wave Link keeps its own copy of that folder, under
+`%LOCALAPPDATA%\Packages\<Wave Link>\LocalCache\Local\hushward`.
+
+You can also download
+[the model](https://huggingface.co/nvidia/Real-time_RE-USE/resolve/4c0c186272ca853cd18d832fc5c28777b62f32d1/model.safetensors)
+yourself and save it as `%LOCALAPPDATA%\hushward\realtime.safetensors`.
+
 ## Use
 
 - **Strength** mixes the cleaned sound with the original.

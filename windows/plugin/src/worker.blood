@@ -1,5 +1,7 @@
 namespace hushward.worker
 
+const RETRY_NS: u64 = 30_000_000_000
+
 @derive(Copy, Eq, Show)
 pub enum Mode { Best, Light }
 
@@ -9,6 +11,7 @@ pub fn Mode.compute_ms(mode: Mode) -> u64 { if mode is .Best { 18 } else { 14 } 
 
 pub struct Link {
     pub state: Atomic<u32>
+    pub fault: Atomic<u32>
     pub stop: Atomic<bool>
     pub offline: Atomic<bool>
     pub idle: Atomic<bool>
@@ -26,6 +29,7 @@ pub fn Link.new(rate: u32, block: u64) -> Link {
     let capacity = std.num.max(rate, 1).to_u64() * 2 + block * 4
     Link {
         state: Atomic.new(hushward.engine.LOADING),
+        fault: Atomic.new(0u32),
         stop: Atomic.new(false),
         offline: Atomic.new(false),
         idle: Atomic.new(false),
@@ -43,10 +47,16 @@ pub fn Link.new(rate: u32, block: u64) -> Link {
 pub fn Link.status(link: Link) -> hushward.engine.Status {
     hushward.engine.Status {
         state: link.state.load(.Acquire),
+        fault: hushward.fault.Fault.from_code(link.fault.load(.Relaxed)),
         micros: link.micros.load(.Relaxed),
         gaps: link.gaps.load(.Relaxed),
         layers: link.layers.load(.Relaxed),
     }
+}
+
+pub fn Link.give_up(link: Link, fault: hushward.fault.Fault) {
+    link.fault.store(fault.code(), .Relaxed)
+    link.state.store(hushward.engine.FAILED, .Release)
 }
 
 pub fn Link.is_serving(link: Link) -> bool {
@@ -89,18 +99,43 @@ pub fn Worker.release(move worker: Worker) {
     Shared.release(move link)
 }
 
-pub fn Worker.run(move worker: Worker) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Random, std.sys.Clock, hushward.thread.Threads } {
+pub fn Worker.run(move worker: Worker) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, hushward.thread.Threads } {
     let Worker { link, rate, mode } = move worker
     link.with { l =>
-        let finished: Option<()> = try work(l, rate, mode)
-        if finished.is_none() { l.state.store(hushward.engine.FAILED, .Release) }
+        if fetch(l) is .Some(bytes) {
+            let _ = hushward.log.write("ready at $rate Hz with blocks of ${l.block}")
+            let done: Option<()> = try { work(l, hushward.weights.Weights.parse(bytes)?, rate, mode)? }
+            if done.is_none() { report(l, .Model, "a part of the model is missing or damaged") }
+        }
     }
     Shared.release(move link)
 }
 
-priv fn work(link: Link, rate: u32, mode: Mode) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Random, std.sys.Clock, hushward.thread.Threads } fails { hushward.assets.Error, hushward.weights.Error, std.sys.IoError, std.os.Errno } {
-    let bytes = hushward.assets.load_model(link.stop)?
-    let weights = hushward.weights.Weights.parse(bytes)?
+priv fn report(link: Link, fault: hushward.fault.Fault, detail: str) needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    link.give_up(fault)
+    let _ = hushward.log.write("${fault.describe()}: $detail")
+}
+
+priv fn fetch(link: Link) -> Option<Vec<u8>> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
+    while !link.stop.load(.Acquire) {
+        try { return .Some(hushward.assets.load_model(link.stop)?) } catch {
+            hushward.assets.Error.Stopped => return .None,
+            hushward.assets.Error.NoDownloader { reason } => report(link, .Downloader, reason),
+            hushward.assets.Error.DownloadFailed { exit, reason } => report(link, hushward.fault.Fault.from_curl(exit), reason),
+            hushward.assets.Error.WrongFile { size } => report(link, .File, "got $size bytes"),
+            std.sys.IoError { kind, path } => report(link, .File, "$path: ${kind.message()}"),
+        }
+        link.rest(RETRY_NS)
+    }
+    .None
+}
+
+priv fn Link.rest(link: Link, time_ns: u64) needs { std.sys.Clock } {
+    let end = std.sys.Clock.now() + time_ns
+    while !link.stop.load(.Acquire) && std.sys.Clock.now() < end { let _ = link.wake.acquire_timeout(1, std.time.millis(200)) }
+}
+
+priv fn work(link: Link, weights: hushward.weights.Weights, rate: u32, mode: Mode) needs { std.sys.Clock, hushward.thread.Threads } fails { hushward.weights.Error } {
     let choices = mode.layers()
     let choice: u64 = 0
     hushward.thread.raise_priority()

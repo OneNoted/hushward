@@ -3,7 +3,7 @@ namespace hushward.live
 @budget(max_heap_allocs: 0)
 priv fn process_without_heap(mut live: Live, input: [f32], mut out: [f32]) -> bool { live.process(input, false, mut out) }
 
-priv fn agreement(layers: u64, rate: u32, seconds: f32, reference: str) -> f64 needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Random } fails { hushward.assets.Error, hushward.weights.Error, std.sys.IoError, std.os.Errno } {
+priv fn agreement(layers: u64, rate: u32, seconds: f32, reference: str) -> f64 needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } fails { hushward.assets.Error, hushward.weights.Error, std.sys.IoError } {
     let bytes = hushward.assets.load_model(Atomic.new(false))?
     let expected = std.sys.Fs.read(reference)?
     let live = Live.load(hushward.weights.Weights.parse(bytes)?, layers, rate)?

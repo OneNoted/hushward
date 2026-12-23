@@ -251,7 +251,7 @@ priv fn View.detach(view: View) needs { std.Unsafe, hushward.host.Host, hushward
 priv fn View.health(view: View, plugin: hushward.plugin.Plugin) -> hushward.panel.Health {
     let activity = plugin.activity()
     if view.quiet.load(.Relaxed) >= QUIET_TICKS { return .Waiting }
-    if activity.state == hushward.engine.FAILED { return .Failed }
+    if activity.state == hushward.engine.FAILED { return .Failed { fault: activity.fault } }
     if plugin.is_on(.Bypass) { return .Off }
     if activity.state != hushward.engine.READY { return .Starting }
     if activity.gaps > view.known_gaps.load(.Relaxed) { return .Struggling { gaps: activity.gaps } }

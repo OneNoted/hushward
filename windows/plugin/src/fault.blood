@@ -1,0 +1,51 @@
+namespace hushward.fault
+
+@derive(Copy, Eq, Show)
+pub enum Fault { None, Rate, Thread, Downloader, Connection, Download { exit: u8 }, File, Model }
+
+const EXIT: u32 = 256
+
+pub fn Fault.code(fault: Fault) -> u32 {
+    match fault {
+        .None => 0,
+        .Rate => 1,
+        .Thread => 2,
+        .Downloader => 3,
+        .Connection => 4,
+        .File => 5,
+        .Model => 6,
+        .Download { exit } => EXIT + exit.to_u32(),
+    }
+}
+
+pub fn Fault.from_code(code: u32) -> Fault {
+    match code {
+        1 => .Rate,
+        2 => .Thread,
+        3 => .Downloader,
+        4 => .Connection,
+        5 => .File,
+        6 => .Model,
+        _ => if code >= EXIT { .Download { exit: (code & 0xFF).to_u8() } } else { .None },
+    }
+}
+
+pub fn Fault.from_curl(exit: u8) -> Fault {
+    match exit {
+        5 | 6 | 7 | 28 => .Connection,
+        _ => .Download { exit },
+    }
+}
+
+pub fn Fault.describe(fault: Fault) -> str {
+    match fault {
+        .None => "could not start, audio unchanged",
+        .Rate => "sample rate not supported",
+        .Thread => "could not start, restart the app",
+        .Downloader => "could not run curl.exe, retrying",
+        .Connection => "no connection for model, retrying",
+        .Download { exit } => "download failed ($exit), retrying",
+        .File => "download was damaged, retrying",
+        .Model => "could not read the model file",
+    }
+}

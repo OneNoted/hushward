@@ -32,7 +32,7 @@ test "unsupported rates pass audio through delayed" {
     }
 }
 
-priv fn check_timing(rate: u32, block: u32, mode: hushward.worker.Mode, before_restart: u64) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Random, std.sys.Clock, hushward.thread.Threads } fails { hushward.assets.Error, hushward.weights.Error, std.sys.IoError, std.os.Errno } {
+priv fn check_timing(rate: u32, block: u32, mode: hushward.worker.Mode, before_restart: u64) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, hushward.thread.Threads } fails { hushward.assets.Error, hushward.weights.Error, std.sys.IoError } {
     let skipped = before_restart * block.to_u64()
     let whole = hushward.signal.voice(rate, 0.24 + skipped.to_f32() / rate.to_f32())
     let delay = latency(rate, block, mode).to_u64()

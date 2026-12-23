@@ -40,7 +40,7 @@ pub struct Label {
 }
 
 @derive(Copy, Eq)
-pub enum Health { Waiting, Off, Starting, Failed, Listening, Cleaning { percent: u32 }, Struggling { gaps: u32 } }
+pub enum Health { Waiting, Off, Starting, Failed { fault: hushward.fault.Fault }, Listening, Cleaning { percent: u32 }, Struggling { gaps: u32 } }
 
 @derive(Copy)
 pub struct Panel {
@@ -69,7 +69,7 @@ pub fn Health.color(health: Health) -> u32 {
     match health {
         .Waiting | .Off => OVERLAY,
         .Starting => BLUE,
-        .Failed | .Struggling { .. } => PEACH,
+        .Failed { .. } | .Struggling { .. } => PEACH,
         .Listening | .Cleaning { .. } => GREEN,
     }
 }
@@ -79,7 +79,7 @@ pub fn Health.describe(health: Health) -> str {
         .Waiting => "waiting for audio",
         .Off => "off, audio unchanged",
         .Starting => "getting ready (54 MB once)",
-        .Failed => "could not start, audio unchanged",
+        .Failed { fault } => fault.describe(),
         .Listening => "listening",
         .Cleaning { percent } => "cleaning, $percent% of a core",
         .Struggling { gaps } => "PC busy, $gaps dropouts",

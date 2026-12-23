@@ -15,6 +15,7 @@ pub struct Plugin {
     priv handler: Atomic<u64>
     priv blocks: Atomic<u32>
     priv state: Atomic<u32>
+    priv fault: Atomic<u32>
     priv micros: Atomic<u32>
     priv gaps: Atomic<u32>
     priv is_fresh: Atomic<bool>
@@ -23,7 +24,7 @@ pub struct Plugin {
 }
 
 @derive(Copy)
-pub struct Activity { pub blocks: u32, pub state: u32, pub micros: u32, pub gaps: u32 }
+pub struct Activity { pub blocks: u32, pub state: u32, pub fault: hushward.fault.Fault, pub micros: u32, pub gaps: u32 }
 
 pub fn Plugin.new() -> Plugin {
     Plugin {
@@ -41,6 +42,7 @@ pub fn Plugin.new() -> Plugin {
         handler: Atomic.new(0),
         blocks: Atomic.new(0),
         state: Atomic.new(0),
+        fault: Atomic.new(0),
         micros: Atomic.new(0),
         gaps: Atomic.new(0),
         is_fresh: Atomic.new(false),
@@ -69,6 +71,7 @@ pub fn Plugin.activity(plugin: Plugin) -> Activity {
     Activity {
         blocks: plugin.blocks.load(.Relaxed),
         state: plugin.state.load(.Relaxed),
+        fault: hushward.fault.Fault.from_code(plugin.fault.load(.Relaxed)),
         micros: plugin.micros.load(.Relaxed),
         gaps: plugin.gaps.load(.Relaxed),
     }

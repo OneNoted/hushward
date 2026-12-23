@@ -1,0 +1,17 @@
+namespace hushward.log
+
+const FILE: str = "log.txt"
+const LARGEST: u64 = 65_536
+
+pub fn write(line: str) -> bool needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let .Some(folder) = hushward.assets.data_folder() else { return false }
+    let path = std.path.join(folder, FILE)
+    let before: Option<str> = try std.sys.Fs.read_text(path)
+    let kept = if before is .Some(text) && text.len() < LARGEST { text.clone() } else { "" }
+    let entry = "$kept${std.time.format_rfc3339(std.sys.Clock.wall())} $line\r\n"
+    let saved: Option<()> = try {
+        std.sys.Fs.make_dir_all(folder)?
+        std.sys.Fs.write_atomic(path, std.bytes.of_str(entry))?
+    }
+    saved.is_some()
+}

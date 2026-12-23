@@ -29,12 +29,13 @@ pub linear struct Stream {
 pub fn Stream.open(rate: u32, block: u32, mode: hushward.worker.Mode) -> Stream needs { hushward.thread.Threads } {
     let delay = latency(rate, block, mode).to_u64()
     let link = Shared.new(hushward.worker.Link.new(rate, block.to_u64()))
-    let thread = if rate >= LOWEST_RATE && rate <= HIGHEST_RATE {
+    let is_supported = rate >= LOWEST_RATE && rate <= HIGHEST_RATE
+    let thread = if is_supported {
         hushward.thread.start(hushward.worker.Worker.new(link.share(), rate, mode))
     } else {
         Option<hushward.thread.Thread>.None
     }
-    if thread.is_none() { link.with { l => l.state.store(hushward.engine.FAILED, .Release) } }
+    if thread.is_none() { link.with { l => l.give_up(if is_supported { .Thread } else { .Rate }) } }
     Stream {
         link: move link,
         thread: move thread,

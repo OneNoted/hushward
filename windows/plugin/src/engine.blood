@@ -6,7 +6,7 @@ pub const FAILED: u32 = 2
 pub const RESTART: u32 = 3
 
 @derive(Copy, Eq, Show)
-pub struct Status { pub state: u32 = LOADING, pub micros: u32 = 0, pub gaps: u32 = 0, pub layers: u32 = 0 }
+pub struct Status { pub state: u32 = LOADING, pub fault: hushward.fault.Fault = .None, pub micros: u32 = 0, pub gaps: u32 = 0, pub layers: u32 = 0 }
 
 pub bundle Engine = { hushward.thread.Threads, std.sys.Clock.Live }
 
