@@ -27,8 +27,8 @@ pub fn Parameter.name(parameter: Parameter) -> str {
 
 pub fn Parameter.initial(parameter: Parameter) -> f64 {
     match parameter {
-        .Strength | .Light => 1.0,
-        .Bypass => 0.0,
+        .Strength => 1.0,
+        .Light | .Bypass => 0.0,
     }
 }
 
