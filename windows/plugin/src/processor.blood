@@ -159,7 +159,7 @@ fn Plugin.process(plugin: Plugin, data: hushward.vst3.ProcessData) needs { std.U
     )
 }
 
-fn Plugin.observe(plugin: Plugin, engine: u64) {
+fn Plugin.observe(plugin: Plugin, engine: u64) needs { hushward.engine.Engine } {
     let status = hushward.engine.Engine.status(engine)
     plugin.state.store(status.state, .Relaxed)
     plugin.micros.store(status.micros, .Relaxed)

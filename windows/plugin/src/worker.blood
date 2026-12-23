@@ -35,6 +35,29 @@ pub fn Link.new(capacity: u64) -> Link {
     }
 }
 
+pub fn Link.status(link: Link) -> hushward.engine.Status {
+    hushward.engine.Status {
+        state: link.state.load(.Acquire),
+        micros: link.micros.load(.Relaxed),
+        gaps: link.gaps.load(.Relaxed),
+        layers: link.layers.load(.Relaxed),
+    }
+}
+
+pub fn Link.is_serving(link: Link) -> bool {
+    !link.stop.load(.Acquire) && link.state.load(.Acquire) == hushward.engine.READY
+}
+
+pub fn Link.is_preparing(link: Link) -> bool {
+    let state = link.state.load(.Acquire)
+    !link.stop.load(.Acquire) && (state == hushward.engine.LOADING || state == hushward.engine.RESTART)
+}
+
+pub fn Link.request_stop(link: Link) {
+    link.stop.store(true, .Release)
+    link.wake.release(1)
+}
+
 pub linear struct Worker {
     priv link: Shared<Link>
     priv rate: u32
@@ -80,7 +103,7 @@ priv fn is_too_slow(link: Link, mut live: hushward.live.Live, mode: Mode, spare:
     let raw = Vec.filled(hop, 0.0f32)
     let clean = Vec.filled(hop, 0.0f32)
     let late: f32 = 0.0
-    while !link.stop.load(.Acquire) && link.state.load(.Acquire) == hushward.engine.READY {
+    while link.is_serving() {
         let offline = link.offline.load(.Acquire)
         let waiting = link.input.len()
         if !offline && waiting >= 4 * hop {

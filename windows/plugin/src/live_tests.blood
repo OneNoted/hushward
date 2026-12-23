@@ -1,5 +1,8 @@
 namespace hushward.live
 
+@budget(max_heap_allocs: 0)
+priv fn process_without_heap(mut live: Live, input: [f32], mut out: [f32]) -> bool { live.process(input, false, mut out) }
+
 priv fn agreement(layers: u64, rate: u32, seconds: f32, reference: str) -> f64 needs { std.sys.Fs, std.sys.Env, std.sys.Process } fails { hushward.assets.Error, hushward.weights.Error, std.sys.IoError } {
     let bytes = hushward.assets.load_model()?
     let expected = std.sys.Fs.read(reference)?
@@ -11,7 +14,7 @@ priv fn agreement(layers: u64, rate: u32, seconds: f32, reference: str) -> f64 n
     let power: f64 = 0.0
     let error: f64 = 0.0
     for part in 0..input.len() / hop {
-        let _ = live.process(input.view_of()[part * hop..(part + 1) * hop], false, mut out)
+        assert !process_without_heap(mut live, input.view_of()[part * hop..(part + 1) * hop], mut out)
         if part == 0 { continue }
         for i in 0..hop {
             let wanted = std.f32.from_bits(std.bytes.load_u32_le(expected, ((part - 1) * hop + i) * 4)).to_f64()

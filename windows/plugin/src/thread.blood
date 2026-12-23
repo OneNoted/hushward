@@ -3,7 +3,7 @@ namespace hushward.thread
 const TIME_CRITICAL: i32 = 15
 const FOREVER: u32 = 0xFFFF_FFFF
 
-pub extern service Threads {
+pub shareable extern service Threads {
     @c_symbol("hushward_worker") priv fn entry() -> std.ffi.CFn<fn(u64) -> u64>;
     @target(os: "linux", os: "macos") priv fn create(mut thread: u64, attributes: u64, entry: std.ffi.CFn<fn(u64) -> u64>, argument: u64) -> i32 = "pthread_create";
     @target(os: "linux", os: "macos") priv fn join(thread: u64, result: u64) -> i32 = "pthread_join";
