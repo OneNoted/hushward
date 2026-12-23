@@ -1,0 +1,147 @@
+namespace hushward.stream
+
+priv fn run(mut stream: Stream, input: [f32], block: u64, strength: f32) -> Vec<f32> needs { std.sys.Clock } {
+    let left = input.to_vec()
+    let right = input.to_vec()
+    let from: u64 = 0
+    while from < left.len() {
+        let to = std.num.min(from + block, left.len())
+        stream.process(mut left[from..to], mut right[from..to], strength, true)
+        from = to
+    }
+    assert left == right
+    left
+}
+
+priv fn status_of(stream: Stream) -> hushward.engine.Status {
+    let link = stream.link()
+    let status = link.with { l => l.status() }
+    link.release()
+    status
+}
+
+test "unsupported rates pass audio through delayed" {
+    provide { hushward.thread.Threads, std.sys.Clock.Live } {
+        let input = hushward.signal.voice(11025, 0.5)
+        let stream = Stream.open(11025, 64, .Best)
+        assert status_of(stream).state == hushward.engine.FAILED
+        let out = run(mut stream, input, 64, 1.0)
+        stream.close()
+        let delay = latency(11025, 64, .Best).to_u64()
+        assert out.view_of()[delay..] == input.view_of()[..input.len() - delay]
+    }
+}
+
+priv fn check_timing(rate: u32, block: u32, mode: hushward.worker.Mode, before_restart: u64) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, hushward.thread.Threads } fails { hushward.assets.Error, hushward.weights.Error, std.sys.IoError } {
+    let skipped = before_restart * block.to_u64()
+    let whole = hushward.signal.voice(rate, 0.24 + skipped.to_f32() / rate.to_f32())
+    let delay = latency(rate, block, mode).to_u64()
+    let stream = Stream.open(rate, block, mode)
+    let _ = run(mut stream, whole.view_of()[..skipped], block.to_u64(), 1.0)
+    if skipped > 0 { stream.link.with { l => l.restart() } }
+    let input = whole.view_of()[skipped..].to_vec()
+    let out = run(mut stream, input, block.to_u64(), 1.0)
+    let status = status_of(stream)
+    stream.close()
+    assert status.state == hushward.engine.READY && status.gaps == 0
+    let bytes = hushward.assets.load_model(Atomic.new(false))?
+    let live = hushward.live.Live.load(hushward.weights.Weights.parse(bytes)?, mode.layers()[0], rate)?
+    let hop = live.hop()
+    let clean = Vec.filled(hop, 0.0f32)
+    let settled = rate.to_u64() / 20
+    let lead = hop - hushward.spectrum.delay(rate)
+    let compared: u64 = 0
+    for part in 0..input.len() / hop {
+        let _ = live.process(input.view_of()[part * hop..(part + 1) * hop], false, mut clean)
+        if part == 0 { continue }
+        for i in 0..hop {
+            let at = (part - 1) * hop + i + lead
+            if at >= settled && at + delay < out.len() {
+                assert (out[at + delay] - clean[i]).abs() < 1e-5
+                compared += 1
+            }
+        }
+    }
+    assert compared > rate.to_u64() / 20
+}
+
+@tag("needs-model")
+test "cleaned audio arrives exactly when promised at 48 kHz" {
+    provide { std.sys.Host, hushward.thread.Threads } { check_timing(48000, 512, .Light, 0)? }
+}
+
+@tag("needs-model")
+test "cleaned audio arrives exactly when promised in the best mode" {
+    provide { std.sys.Host, hushward.thread.Threads } { check_timing(48000, 480, .Best, 0)? }
+}
+
+@tag("needs-model")
+test "cleaned audio arrives exactly when promised at 96 kHz" {
+    provide { std.sys.Host, hushward.thread.Threads } { check_timing(96000, 512, .Light, 0)? }
+}
+
+@tag("needs-model")
+test "cleaned audio arrives exactly when promised with uneven blocks" {
+    provide { std.sys.Host, hushward.thread.Threads } { check_timing(44100, 333, .Light, 0)? }
+}
+
+@tag("needs-model")
+test "no strength means the dry sound, delayed" {
+    provide { std.sys.Host, hushward.thread.Threads } {
+        let input = hushward.signal.voice(48000, 0.24)
+        let stream = Stream.open(48000, 512, .Light)
+        let out = run(mut stream, input, 512, 0.0)
+        assert status_of(stream).state == hushward.engine.READY
+        stream.close()
+        let delay = latency(48000, 512, .Light).to_u64()
+        assert out.view_of()[delay..] == input.view_of()[..input.len() - delay]
+    }
+}
+
+@tag("needs-model")
+test "cleaned audio stays in time after a restart" {
+    provide { std.sys.Host, hushward.thread.Threads } { check_timing(48000, 512, .Light, 9)? }
+}
+
+@tag("needs-model")
+test "bad samples do not silence what follows" {
+    provide { std.sys.Host, hushward.thread.Threads } {
+        let rate: u32 = 48000
+        let input = hushward.signal.voice(rate, 0.6)
+        let calm = Stream.open(rate, 480, .Light)
+        let expected = run(mut calm, input, 480, 1.0)
+        calm.close()
+        input[2000] = std.f32.NAN
+        input[2001] = std.f32.INFINITY
+        input[2002] = std.f32.MAX
+        let stream = Stream.open(rate, 480, .Light)
+        let out = run(mut stream, input, 480, 1.0)
+        assert status_of(stream).state == hushward.engine.READY
+        stream.close()
+        let power: f32 = 0.0
+        let wanted: f32 = 0.0
+        for i in 0..out.len() {
+            assert out[i].is_finite()
+            if i > out.len() / 2 {
+                power += out[i] * out[i]
+                wanted += expected[i] * expected[i]
+            }
+        }
+        assert wanted > 0.0 && power > wanted * 0.5 && power < wanted * 2.0
+    }
+}
+
+@tag("needs-model")
+test "a render after a reset matches a fresh one" {
+    provide { std.sys.Host, hushward.thread.Threads } {
+        let input = hushward.signal.voice(48000, 0.3)
+        let stream = Stream.open(48000, 512, .Light)
+        let first = run(mut stream, input, 512, 1.0)
+        stream.forget()
+        let second = run(mut stream, input, 512, 1.0)
+        assert status_of(stream).gaps == 0
+        stream.close()
+        assert first == second
+        assert first.view_of().any { sample => sample != 0.0 }
+    }
+}

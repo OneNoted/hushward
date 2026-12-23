@@ -1,0 +1,149 @@
+namespace hushward.engine
+
+priv shareable extern service Samples {
+    fn allocate(count: u64, size: u64) -> std.ffi.MutPtr<f32> = "calloc";
+    fn free(samples: std.ffi.MutPtr<f32>) = "free";
+}
+
+const BLOCK: u64 = 64
+
+priv fn fill(samples: std.ffi.MutPtr<f32>, value: f32) needs { std.Unsafe } {
+    for i in 0..BLOCK { samples.write_at(i, value) }
+}
+
+priv fn holds_only(samples: std.ffi.MutPtr<f32>, values: [f32]) -> bool needs { std.Unsafe } {
+    for i in 0..BLOCK {
+        let sample = samples.read_at(i)
+        let is_known = values.any { value => value == sample }
+        if !is_known { return false }
+    }
+    true
+}
+
+test "a closed engine leaves the audio alone" {
+    provide { std.Unsafe, Samples, Engine } {
+        let left = Samples.allocate(BLOCK, 4)
+        defer Samples.free(left)
+        let engine = Engine.open(11025, 64, false)
+        assert Engine.status(engine).state == FAILED
+        fill(left, 0.5)
+        Engine.process(engine, left, .None, BLOCK, 1.0, false)
+        assert holds_only(left, [0.0])
+        Engine.close(engine)
+        fill(left, 0.5)
+        Engine.process(engine, left, .None, BLOCK, 1.0, false)
+        Engine.process(0, left, .None, BLOCK, 1.0, false)
+        assert holds_only(left, [0.5])
+        assert Engine.status(engine) == Status {}
+        Engine.close(engine)
+    }
+}
+
+test "blocks larger than promised are split" {
+    provide { std.Unsafe, Samples, Engine } {
+        let left = Samples.allocate(BLOCK, 4)
+        defer Samples.free(left)
+        let engine = Engine.open(11025, 7, true)
+        fill(left, 0.5)
+        Engine.process(engine, left, .None, BLOCK, 1.0, false)
+        assert holds_only(left, [0.0])
+        Engine.close(engine)
+    }
+}
+
+test "one buffer for both channels is cleaned like mono" {
+    provide { std.Unsafe, Samples, Engine } {
+        let shared = Samples.allocate(BLOCK, 4)
+        defer Samples.free(shared)
+        let engine = Engine.open(11025, 64, false)
+        defer Engine.close(engine)
+        fill(shared, 0.5)
+        Engine.process(engine, shared, .Some(shared), BLOCK, 1.0, false)
+        assert holds_only(shared, [0.0])
+    }
+}
+
+test "a reset forgets the sound from before" {
+    provide { std.Unsafe, Samples, Engine } {
+        let left = Samples.allocate(BLOCK, 4)
+        defer Samples.free(left)
+        let engine = Engine.open(11025, 64, false)
+        defer Engine.close(engine)
+        let blocks = Engine.latency(11025, 64, false).to_u64() / BLOCK + 2
+        for _ in 0..blocks {
+            fill(left, 0.5)
+            Engine.process(engine, left, .None, BLOCK, 1.0, false)
+        }
+        assert holds_only(left, [0.5])
+        Engine.reset(engine)
+        for _ in 0..blocks {
+            fill(left, 0.25)
+            Engine.process(engine, left, .None, BLOCK, 1.0, false)
+            assert holds_only(left, [0.0, 0.25])
+        }
+        assert holds_only(left, [0.25])
+    }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn process_without_heap(engine: u64, left: std.ffi.MutPtr<f32>, offline: bool) needs { std.Unsafe, Engine } {
+    Engine.process(engine, left, .None, BLOCK, 0.0, offline)
+}
+
+priv fn hammer(current: Atomic<u64>, is_done: Atomic<bool>, offline: bool) -> (u64, bool) needs { std.Unsafe, Samples, Engine } {
+    let left = Samples.allocate(BLOCK, 4)
+    defer Samples.free(left)
+    let calls: u64 = 0
+    let is_clean = true
+    while !is_done.load(.Acquire) {
+        let engine = current.load(.Acquire)
+        fill(left, 0.5)
+        process_without_heap(engine, left, offline)
+        is_clean = is_clean && holds_only(left, [0.0, 0.5])
+        let _ = Engine.status(engine)
+        calls += 1
+    }
+    (calls, is_clean)
+}
+
+priv fn check_overlap(rate: u32, rounds: u64, pause_ns: u64, offline: bool) needs { std.Unsafe, Samples, Engine, std.tasks.Tasks } {
+    let current = Atomic.new(0u64)
+    let is_done = Atomic.new(false)
+    let closed: u64 = 0
+    let (calls, is_clean) = scope {
+        let task = fork { hammer(current, is_done, offline) }
+        for round in 0..rounds {
+            let engine = Engine.open(rate, 64, true)
+            current.store(engine, .Release)
+            std.sys.Clock.sleep(std.time.nanos(pause_ns + round * 1_000))
+            Engine.close(engine)
+            if Engine.status(engine).state == LOADING { closed += 1 }
+        }
+        is_done.store(true, .Release)
+        std.tasks.Task.join_ok(move task)
+    }
+    assert calls > rounds && is_clean && closed == rounds
+}
+
+test "engines close while another thread processes" {
+    provide { std.Unsafe, Samples, Engine, std.tasks.PoolTasks } { check_overlap(11025, 200, 50_000, false) }
+}
+
+@tag("needs-model")
+test "engines close during an offline render" {
+    provide { std.Unsafe, Samples, Engine, std.tasks.PoolTasks } { check_overlap(48000, 4, 150_000_000, true) }
+}
+
+@tag("needs-model")
+test "offline renders finish with blocks longer than the buffers" {
+    provide { std.Unsafe, Samples, Engine } {
+        let count: u64 = 32768
+        let left = Samples.allocate(count, 4)
+        defer Samples.free(left)
+        let engine = Engine.open(16000, count.to_u32(), true)
+        defer Engine.close(engine)
+        for _ in 0..3u64 { Engine.process(engine, left, .None, count, 1.0, true) }
+        let status = Engine.status(engine)
+        assert status.state == READY && status.gaps == 0
+    }
+}

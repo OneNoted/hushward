@@ -9,6 +9,7 @@ pub struct Spectrum {
     pub hop: usize,
     pub bins: usize,
     window: Vec<f64>,
+    synthesis: Vec<f64>,
     forward: Arc<dyn RealToComplex<f64>>,
     inverse: Arc<dyn ComplexToReal<f64>>,
     time: Vec<f64>,
@@ -25,7 +26,8 @@ impl Spectrum {
         let forward = planner.plan_fft_forward(size);
         let inverse = planner.plan_fft_inverse(size);
         let scratch = forward.get_scratch_len().max(inverse.get_scratch_len());
-        Self {
+        let mut spectrum = Self {
+            synthesis: Vec::new(),
             size,
             hop,
             bins: size / 2 + 1,
@@ -37,7 +39,22 @@ impl Spectrum {
             time: vec![0.0; size],
             freq: vec![Complex::default(); size / 2 + 1],
             scratch: vec![Complex::default(); scratch],
-        }
+        };
+        spectrum.set_overlap(4);
+        spectrum
+    }
+
+    pub fn lead(&self) -> usize {
+        self.size - self.synthesis.len()
+    }
+
+    pub fn set_overlap(&mut self, frames: usize) {
+        let half = self.size / 2;
+        let rise = (frames * self.hop).min(half);
+        self.synthesis = (0..rise)
+            .map(|i| 0.5 - 0.5 * (PI * i as f64 / rise as f64).cos())
+            .chain(self.window[half..].iter().copied())
+            .collect();
     }
 
     pub fn frames(&self, samples: usize) -> usize {
@@ -78,9 +95,12 @@ impl Spectrum {
                 .process_with_scratch(&mut self.freq, &mut self.time, &mut self.scratch)?;
         }
         let scale = 1.0 / self.size as f64;
-        for (((s, n), v), w) in sum.iter_mut().zip(weight).zip(&self.time).zip(&self.window) {
-            *s += (v * scale * w) as f32;
-            *n += (w * w) as f32;
+        let lead = self.lead();
+        let output = sum.iter_mut().zip(weight);
+        let input = self.time[lead..].iter().zip(&self.window[lead..]);
+        for (((s, n), (v, w)), shape) in output.zip(input).zip(&self.synthesis) {
+            *s += (v * scale * shape) as f32;
+            *n += (w * shape) as f32;
         }
         Ok(())
     }

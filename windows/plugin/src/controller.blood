@@ -1,0 +1,155 @@
+namespace hushward.plugin
+
+pub extern service ControllerSymbols {
+    @c_symbol("hw_controller_query") fn query() -> std.ffi.CFn<fn()>;
+    @c_symbol("hw_controller_retain") fn retain() -> std.ffi.CFn<fn()>;
+    @c_symbol("hw_controller_release") fn release() -> std.ffi.CFn<fn()>;
+    @c_symbol("hw_controller_initialize") fn initialize() -> std.ffi.CFn<fn()>;
+    @c_symbol("hw_controller_terminate") fn terminate() -> std.ffi.CFn<fn()>;
+    @c_symbol("hw_controller_component_state") fn component_state() -> std.ffi.CFn<fn()>;
+    @c_symbol("hw_controller_set_state") fn set_state() -> std.ffi.CFn<fn()>;
+    @c_symbol("hw_controller_get_state") fn get_state() -> std.ffi.CFn<fn()>;
+    @c_symbol("hw_controller_parameters") fn parameters() -> std.ffi.CFn<fn()>;
+    @c_symbol("hw_controller_parameter_info") fn parameter_info() -> std.ffi.CFn<fn()>;
+    @c_symbol("hw_controller_to_text") fn to_text() -> std.ffi.CFn<fn()>;
+    @c_symbol("hw_controller_from_text") fn from_text() -> std.ffi.CFn<fn()>;
+    @c_symbol("hw_controller_to_plain") fn to_plain() -> std.ffi.CFn<fn()>;
+    @c_symbol("hw_controller_from_plain") fn from_plain() -> std.ffi.CFn<fn()>;
+    @c_symbol("hw_controller_get_value") fn get_value() -> std.ffi.CFn<fn()>;
+    @c_symbol("hw_controller_set_value") fn set_value() -> std.ffi.CFn<fn()>;
+    @c_symbol("hw_controller_set_handler") fn set_handler() -> std.ffi.CFn<fn()>;
+    @c_symbol("hw_controller_view") fn view() -> std.ffi.CFn<fn()>;
+}
+
+pub fn controller_methods() -> Vec<std.ffi.CFn<fn()>> needs { ControllerSymbols } {
+    [
+        ControllerSymbols.query(),
+        ControllerSymbols.retain(),
+        ControllerSymbols.release(),
+        ControllerSymbols.initialize(),
+        ControllerSymbols.terminate(),
+        ControllerSymbols.component_state(),
+        ControllerSymbols.set_state(),
+        ControllerSymbols.get_state(),
+        ControllerSymbols.parameters(),
+        ControllerSymbols.parameter_info(),
+        ControllerSymbols.to_text(),
+        ControllerSymbols.from_text(),
+        ControllerSymbols.to_plain(),
+        ControllerSymbols.from_plain(),
+        ControllerSymbols.get_value(),
+        ControllerSymbols.set_value(),
+        ControllerSymbols.set_handler(),
+        ControllerSymbols.view(),
+    ]
+}
+
+@c_fn("hw_controller_query")
+pub fn controller_query(this: std.ffi.Ptr<hushward.object.Interface>, id: std.ffi.Ptr<hushward.vst3.Id>, mut out: std.ffi.Ptr<hushward.object.Interface>) -> i32 {
+    provide { std.Unsafe } { query(this, id.read(), mut out).code() }
+}
+
+@c_fn("hw_controller_retain")
+pub fn controller_retain(this: std.ffi.Ptr<hushward.object.Interface>) -> u32 {
+    provide { std.Unsafe } { retain(this) }
+}
+
+@c_fn("hw_controller_release")
+pub fn controller_release(this: std.ffi.Ptr<hushward.object.Interface>) -> u32 {
+    provide { std.Unsafe, hushward.object.Memory, hushward.host.Host, hushward.engine.Engine } { release(this) }
+}
+
+@c_fn("hw_controller_initialize")
+pub fn controller_initialize(this: std.ffi.Ptr<hushward.object.Interface>, context: Option<std.ffi.Ptr<()>>) -> i32 {
+    hushward.vst3.Outcome.Ok.code()
+}
+
+@c_fn("hw_controller_terminate")
+pub fn controller_terminate(this: std.ffi.Ptr<hushward.object.Interface>) -> i32 {
+    provide { std.Unsafe, hushward.host.Host, hushward.engine.Engine } { terminate(this) }
+}
+
+@c_fn("hw_controller_component_state")
+pub fn controller_component_state(this: std.ffi.Ptr<hushward.object.Interface>, stream: Option<std.ffi.Ptr<hushward.host.Stream>>) -> i32 {
+    provide { std.Unsafe, hushward.host.Host } { with(this, |plugin| plugin.load(stream)).code() }
+}
+
+@c_fn("hw_controller_set_state")
+pub fn controller_set_state(this: std.ffi.Ptr<hushward.object.Interface>, stream: Option<std.ffi.Ptr<hushward.host.Stream>>) -> i32 {
+    hushward.vst3.Outcome.Ok.code()
+}
+
+@c_fn("hw_controller_get_state")
+pub fn controller_get_state(this: std.ffi.Ptr<hushward.object.Interface>, stream: Option<std.ffi.Ptr<hushward.host.Stream>>) -> i32 {
+    hushward.vst3.Outcome.Ok.code()
+}
+
+@c_fn("hw_controller_parameters")
+pub fn controller_parameters(this: std.ffi.Ptr<hushward.object.Interface>) -> i32 { PARAMETERS.len().to_i32() }
+
+@c_fn("hw_controller_parameter_info")
+pub fn controller_parameter_info(this: std.ffi.Ptr<hushward.object.Interface>, index: i32, mut info: hushward.vst3.ParameterInfo) -> i32 {
+    if index < 0 { return hushward.vst3.Outcome.InvalidArgument.code() }
+    let .Some(parameter) = Parameter.from_id(index.to_u32()) else { return hushward.vst3.Outcome.InvalidArgument.code() }
+    parameter.describe(mut info)
+    hushward.vst3.Outcome.Ok.code()
+}
+
+@c_fn("hw_controller_to_text")
+pub fn controller_to_text(this: std.ffi.Ptr<hushward.object.Interface>, id: u32, value: f64, mut text: hushward.vst3.Name) -> i32 {
+    let .Some(parameter) = Parameter.from_id(id) else { return hushward.vst3.Outcome.InvalidArgument.code() }
+    text.write(parameter.format(value))
+    hushward.vst3.Outcome.Ok.code()
+}
+
+@c_fn("hw_controller_from_text")
+pub fn controller_from_text(this: std.ffi.Ptr<hushward.object.Interface>, id: u32, text: std.ffi.Ptr<u16>, mut value: f64) -> i32 {
+    let .Some(parameter) = Parameter.from_id(id) else { return hushward.vst3.Outcome.InvalidArgument.code() }
+    provide { std.Unsafe } {
+        let .Some(parsed) = parameter.parse(hushward.vst3.read_ascii(text, 8)) else { return hushward.vst3.Outcome.False.code() }
+        value = parsed
+    }
+    hushward.vst3.Outcome.Ok.code()
+}
+
+@c_fn("hw_controller_to_plain")
+pub fn controller_to_plain(this: std.ffi.Ptr<hushward.object.Interface>, id: u32, value: f64) -> f64 {
+    if Parameter.from_id(id) == .Some(.Strength) { value * 100.0 } else { value }
+}
+
+@c_fn("hw_controller_from_plain")
+pub fn controller_from_plain(this: std.ffi.Ptr<hushward.object.Interface>, id: u32, value: f64) -> f64 {
+    if Parameter.from_id(id) == .Some(.Strength) { value / 100.0 } else { value }
+}
+
+@c_fn("hw_controller_get_value")
+pub fn controller_get_value(this: std.ffi.Ptr<hushward.object.Interface>, id: u32) -> f64 {
+    let .Some(parameter) = Parameter.from_id(id) else { return 0.0 }
+    provide { std.Unsafe } { with(this, |plugin| plugin.value(parameter)) }
+}
+
+@c_fn("hw_controller_set_value")
+pub fn controller_set_value(this: std.ffi.Ptr<hushward.object.Interface>, id: u32, value: f64) -> i32 {
+    let .Some(parameter) = Parameter.from_id(id) else { return hushward.vst3.Outcome.InvalidArgument.code() }
+    provide { std.Unsafe, hushward.host.Host } {
+        with(this, |plugin| {
+            let before = plugin.is_on(.Light)
+            plugin.set(parameter, value)
+            if before != plugin.is_on(.Light) { plugin.announce(hushward.vst3.LATENCY_CHANGED) }
+        })
+    }
+    hushward.vst3.Outcome.Ok.code()
+}
+
+@c_fn("hw_controller_set_handler")
+pub fn controller_set_handler(this: std.ffi.Ptr<hushward.object.Interface>, handler: Option<std.ffi.Ptr<hushward.host.Handler>>) -> i32 {
+    provide { std.Unsafe, hushward.host.Host } { with(this, |plugin| plugin.set_handler(handler)) }
+    hushward.vst3.Outcome.Ok.code()
+}
+
+@c_fn("hw_controller_view")
+pub fn controller_view(this: std.ffi.Ptr<hushward.object.Interface>, name: Option<std.ffi.Ptr<u8>>) -> Option<std.ffi.Ptr<hushward.object.Interface>> {
+    provide { std.Unsafe, hushward.object.Memory, hushward.win.Win, hushward.view.Symbols } {
+        if hushward.vst3.matches(name, "editor") { hushward.view.create(this) } else { .None }
+    }
+}

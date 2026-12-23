@@ -148,9 +148,11 @@ fn run(cli: &Cli) -> Result<()> {
                 context_ms: 4000,
                 hop_ms: 1000,
                 lookahead_ms: 1000,
+                overlap_ms: 20,
+                reminder_ms: 0,
             };
             let started = Instant::now();
-            let clean = stream::clean(&mut model, working, timing, &source)?;
+            let clean = stream::clean(&mut model, working, working, timing, &source)?;
             wav::write(output, &clean, working)?;
             println!(
                 "Cleaned {:.1} s of audio in {:.1} s: {}",
@@ -186,6 +188,8 @@ fn run(cli: &Cli) -> Result<()> {
                         context_ms: args.context.context("--context is required")?,
                         hop_ms: args.hop.context("--hop is required")?,
                         lookahead_ms: args.lookahead,
+                        overlap_ms: 5,
+                        reminder_ms: 160,
                     }
                     .validate()?,
                 ),

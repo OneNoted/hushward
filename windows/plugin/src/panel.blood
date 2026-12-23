@@ -1,0 +1,122 @@
+namespace hushward.panel
+
+pub const WIDTH: f64 = 380.0
+pub const HEIGHT: f64 = 216.0
+
+const EDGE: f64 = 20.0
+const INNER: f64 = WIDTH - EDGE * 2.0
+const HALF: f64 = INNER / 2.0
+const KNOB: f64 = 16.0
+
+const SWITCH: hushward.canvas.Area = hushward.canvas.Area { x: 318.0, y: 18.0, width: 42.0, height: 24.0 }
+const TRACK: hushward.canvas.Area = hushward.canvas.Area { x: EDGE, y: 92.0, width: INNER, height: 4.0 }
+const MODES: hushward.canvas.Area = hushward.canvas.Area { x: EDGE, y: 120.0, width: INNER, height: 40.0 }
+const FOOTER: hushward.canvas.Area = hushward.canvas.Area { x: 0.0, y: 180.0, width: WIDTH, height: 36.0 }
+
+const CRUST: u32 = 0x11111B
+const MANTLE: u32 = 0x181825
+const SURFACE: u32 = 0x313244
+const OVERLAY: u32 = 0x6C7086
+const SUBTEXT: u32 = 0xBAC2DE
+const TEXT: u32 = 0xCDD6F4
+const BLUE: u32 = 0x89B4FA
+const MAUVE: u32 = 0xCBA6F7
+const GREEN: u32 = 0xA6E3A1
+const PEACH: u32 = 0xFAB387
+
+@derive(Copy, Eq)
+pub enum Control { Power, Strength, Light, Best }
+
+@derive(Copy, Eq)
+pub enum Align { Left, Center, Right }
+
+pub struct Label {
+    pub text: str
+    pub area: hushward.canvas.Area
+    pub size: f64
+    pub bold: bool
+    pub color: u32
+    pub align: Align
+}
+
+@derive(Copy, Eq)
+pub enum Health { Waiting, Off, Starting, Failed { fault: hushward.fault.Fault }, Listening, Cleaning { percent: u32 }, Struggling { gaps: u32 } }
+
+@derive(Copy)
+pub struct Panel {
+    pub strength: f64
+    pub light: bool
+    pub off: bool
+    pub light_ms: u32
+    pub best_ms: u32
+    pub health: Health
+}
+
+pub fn control_at(x: f64, y: f64) -> Option<Control> {
+    if SWITCH.inset(-8.0).contains(x, y) { return .Some(.Power) }
+    if TRACK.inset(-16.0).contains(x, y) { return .Some(.Strength) }
+    if MODES.contains(x, y) { return .Some(if x < WIDTH / 2.0 { .Light } else { .Best }) }
+    .None
+}
+
+pub fn strength_at(x: f64) -> f64 {
+    let share = (x - EDGE - KNOB / 2.0) / (INNER - KNOB)
+    let percent = (std.f64.min(std.f64.max(share, 0.0), 1.0) * 100.0 + 0.5).to_u32()
+    percent.to_f64() / 100.0
+}
+
+pub fn Health.color(health: Health) -> u32 {
+    match health {
+        .Waiting | .Off => OVERLAY,
+        .Starting => BLUE,
+        .Failed { .. } | .Struggling { .. } => PEACH,
+        .Listening | .Cleaning { .. } => GREEN,
+    }
+}
+
+pub fn Health.describe(health: Health) -> str {
+    match health {
+        .Waiting => "waiting for audio",
+        .Off => "off, audio unchanged",
+        .Starting => "getting ready (54 MB once)",
+        .Failed { fault } => fault.describe(),
+        .Listening => "listening",
+        .Cleaning { percent } => "cleaning, $percent% of a core",
+        .Struggling { gaps } => "PC busy, $gaps dropouts",
+    }
+}
+
+pub fn Panel.draw(panel: Panel, scale: f64) -> hushward.canvas.Canvas {
+    let canvas = hushward.canvas.Canvas.new(WIDTH, HEIGHT, scale, CRUST)
+    let travel = (INNER - KNOB) * panel.strength
+    let knob_x = SWITCH.x + (if panel.off { 3.0 } else { 21.0 })
+    let mode_x = if panel.light { EDGE + 3.0 } else { EDGE + HALF + 1.0 }
+    canvas.fill(SWITCH, 12.0, if panel.off { SURFACE } else { BLUE })
+    canvas.fill(hushward.canvas.Area { x: knob_x, y: SWITCH.y + 3.0, width: 18.0, height: 18.0 }, 9.0, if panel.off { OVERLAY } else { CRUST })
+    canvas.fill(TRACK, 2.0, SURFACE)
+    canvas.fill(hushward.canvas.Area { width: travel + KNOB / 2.0, ..TRACK }, 2.0, if panel.off { OVERLAY } else { BLUE })
+    canvas.fill(hushward.canvas.Area { x: EDGE + travel, y: TRACK.y - 6.0, width: KNOB, height: KNOB }, KNOB / 2.0, TEXT)
+    canvas.fill(MODES, 6.0, MANTLE)
+    canvas.fill(hushward.canvas.Area { x: mode_x, y: MODES.y + 3.0, width: HALF - 4.0, height: MODES.height - 6.0 }, 4.0, SURFACE)
+    canvas.fill(FOOTER, 0.0, MANTLE)
+    canvas.fill(hushward.canvas.Area { x: EDGE, y: FOOTER.y + 14.0, width: 8.0, height: 8.0 }, 4.0, panel.health.color())
+    canvas.mark(WIDTH - EDGE - 22.0, FOOTER.y + 7.0, 22.0, BLUE, MAUVE)
+    canvas
+}
+
+fn label(move text: str, x: f64, y: f64, width: f64, size: f64, color: u32) -> Label {
+    Label { text, area: hushward.canvas.Area { x, y, width, height: size * 1.6 }, size, bold: false, color, align: .Left }
+}
+
+pub fn Panel.labels(panel: Panel) -> Vec<Label> {
+    let percent = (panel.strength * 100.0 + 0.5).to_u32()
+    let mode_y = MODES.y + 10.0
+    [
+        Label { bold: true, ..label("hushward", EDGE, 17.0, 200.0, 17.0, TEXT) },
+        label("strength", EDGE, 60.0, 200.0, 13.0, SUBTEXT),
+        Label { bold: true, align: .Right, ..label("$percent%", WIDTH - EDGE - 100.0, 60.0, 100.0, 13.0, TEXT) },
+        Label { align: .Center, ..label("light, ${panel.light_ms} ms", EDGE, mode_y, HALF, 13.0, if panel.light { TEXT } else { OVERLAY }) },
+        Label { align: .Center, ..label("best, ${panel.best_ms} ms", EDGE + HALF, mode_y, HALF, 13.0, if panel.light { OVERLAY } else { TEXT }) },
+        label(panel.health.describe(), EDGE + 16.0, FOOTER.y + 8.0, INNER - 48.0, 12.0, SUBTEXT),
+    ]
+}

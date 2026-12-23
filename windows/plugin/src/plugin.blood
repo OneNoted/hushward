@@ -1,0 +1,216 @@
+namespace hushward.plugin
+
+const SAVED: u32 = 0x31425748
+
+pub const KEY: std.hot.BoxKey<Shared<Plugin>> = std.hot.box_key<Shared<Plugin>>()
+
+pub struct Plugin {
+    priv object: Atomic<u64>
+    priv references: Atomic<u32>
+    priv values: [Atomic<u64>; 3]
+    priv rate: Atomic<u32>
+    priv block: Atomic<u32>
+    priv channels: Atomic<u32>
+    priv engine: Atomic<u64>
+    priv handler: Atomic<u64>
+    priv blocks: Atomic<u32>
+    priv state: Atomic<u32>
+    priv fault: Atomic<u32>
+    priv micros: Atomic<u32>
+    priv gaps: Atomic<u32>
+    priv is_fresh: Atomic<bool>
+    priv is_listening: Atomic<bool>
+    priv is_sounding: Atomic<bool>
+}
+
+@derive(Copy)
+pub struct Activity { pub blocks: u32, pub state: u32, pub fault: hushward.fault.Fault, pub micros: u32, pub gaps: u32 }
+
+pub fn Plugin.new() -> Plugin {
+    Plugin {
+        object: Atomic.new(0),
+        references: Atomic.new(1),
+        values: [
+            Atomic.new(Parameter.Strength.initial().to_bits()),
+            Atomic.new(Parameter.Light.initial().to_bits()),
+            Atomic.new(Parameter.Bypass.initial().to_bits()),
+        ],
+        rate: Atomic.new(48000),
+        block: Atomic.new(512),
+        channels: Atomic.new(2),
+        engine: Atomic.new(0),
+        handler: Atomic.new(0),
+        blocks: Atomic.new(0),
+        state: Atomic.new(0),
+        fault: Atomic.new(0),
+        micros: Atomic.new(0),
+        gaps: Atomic.new(0),
+        is_fresh: Atomic.new(false),
+        is_listening: Atomic.new(true),
+        is_sounding: Atomic.new(true),
+    }
+}
+
+pub fn with<R: ?Discard>(this: std.ffi.Ptr<hushward.object.Interface>, body: |Plugin| -> R from { body }) -> R needs { std.Unsafe } {
+    let shared = hushward.object.share<Plugin>(this.read().state, KEY)
+    defer shared.release()
+    shared.with(body)
+}
+
+pub fn Plugin.value(plugin: Plugin, parameter: Parameter) -> f64 {
+    std.f64.from_bits(plugin.values[parameter.id().to_u64()].load(.Relaxed))
+}
+
+pub fn Plugin.is_on(plugin: Plugin, parameter: Parameter) -> bool { plugin.value(parameter) >= 0.5 }
+
+pub fn Plugin.set(plugin: Plugin, parameter: Parameter, value: f64) {
+    plugin.values[parameter.id().to_u64()].store(parameter.clean(value).to_bits(), .Relaxed)
+}
+
+pub fn Plugin.activity(plugin: Plugin) -> Activity {
+    Activity {
+        blocks: plugin.blocks.load(.Relaxed),
+        state: plugin.state.load(.Relaxed),
+        fault: hushward.fault.Fault.from_code(plugin.fault.load(.Relaxed)),
+        micros: plugin.micros.load(.Relaxed),
+        gaps: plugin.gaps.load(.Relaxed),
+    }
+}
+
+pub fn Plugin.latency(plugin: Plugin, light: bool) -> u32 needs { hushward.engine.Engine } {
+    hushward.engine.Engine.latency(plugin.rate.load(.Relaxed), plugin.block.load(.Relaxed), light)
+}
+
+pub fn Plugin.delay_ms(plugin: Plugin, light: bool) -> u32 needs { hushward.engine.Engine } {
+    let rate = plugin.rate.load(.Relaxed)
+    (plugin.latency(light) * 1000 + rate / 2) / rate
+}
+
+pub fn Plugin.start(plugin: Plugin) needs { hushward.engine.Engine } {
+    plugin.stop()
+    let engine = hushward.engine.Engine.open(plugin.rate.load(.Relaxed), plugin.block.load(.Relaxed), plugin.is_on(.Light))
+    plugin.engine.store(engine, .Release)
+}
+
+pub fn Plugin.stop(plugin: Plugin) needs { hushward.engine.Engine } {
+    let engine = plugin.engine.swap(0, .AcqRel)
+    if engine != 0 { hushward.engine.Engine.close(engine) }
+}
+
+priv fn Plugin.handler(plugin: Plugin) -> Option<std.ffi.Ptr<hushward.host.Handler>> needs { std.Unsafe } {
+    hushward.host.Handler.at(plugin.handler.load(.Acquire))
+}
+
+pub fn Plugin.set_handler(plugin: Plugin, handler: Option<std.ffi.Ptr<hushward.host.Handler>>) needs { std.Unsafe, hushward.host.Host } {
+    if handler is .Some(next) { hushward.host.retain(next) }
+    let address = if handler is .Some(next) { next.raw() } else { 0 }
+    let old = plugin.handler.swap(address, .AcqRel)
+    if hushward.host.Handler.at(old) is .Some(before) { hushward.host.release(before) }
+}
+
+pub fn Plugin.begin(plugin: Plugin, parameter: Parameter) needs { std.Unsafe, hushward.host.Host } {
+    if plugin.handler() is .Some(handler) { hushward.host.begin_edit(handler, parameter.id()) }
+}
+
+pub fn Plugin.change(plugin: Plugin, parameter: Parameter, value: f64) needs { std.Unsafe, hushward.host.Host } {
+    plugin.set(parameter, value)
+    if plugin.handler() is .Some(handler) { hushward.host.perform_edit(handler, parameter.id(), value) }
+}
+
+pub fn Plugin.end(plugin: Plugin, parameter: Parameter) needs { std.Unsafe, hushward.host.Host } {
+    if plugin.handler() is .Some(handler) { hushward.host.end_edit(handler, parameter.id()) }
+}
+
+pub fn Plugin.toggle(plugin: Plugin, parameter: Parameter) needs { std.Unsafe, hushward.host.Host } {
+    plugin.begin(parameter)
+    plugin.change(parameter, 1.0 - plugin.value(parameter))
+    plugin.end(parameter)
+    if parameter == .Light { plugin.announce(hushward.vst3.LATENCY_CHANGED) }
+}
+
+pub fn Plugin.announce(plugin: Plugin, flags: i32) needs { std.Unsafe, hushward.host.Host } {
+    if plugin.handler() is .Some(handler) { hushward.host.restart(handler, flags) }
+}
+
+pub fn Plugin.save(plugin: Plugin, stream: Option<std.ffi.Ptr<hushward.host.Stream>>) -> hushward.vst3.Outcome needs { std.Unsafe, hushward.host.Host } {
+    let .Some(target) = stream else { return .InvalidArgument }
+    let saved = hushward.host.Saved { magic: SAVED, values: [0.0; 3] }
+    for parameter in PARAMETERS { saved.values[parameter.id().to_u64()] = plugin.value(parameter).to_f32() }
+    if hushward.host.save(target, saved) { .Ok } else { .False }
+}
+
+pub fn Plugin.load(plugin: Plugin, stream: Option<std.ffi.Ptr<hushward.host.Stream>>) -> hushward.vst3.Outcome needs { std.Unsafe, hushward.host.Host } {
+    let .Some(source) = stream else { return .InvalidArgument }
+    let .Some(saved) = hushward.host.load(source) else { return .False }
+    if saved.magic != SAVED { return .False }
+    let light = plugin.is_on(.Light)
+    for parameter in PARAMETERS { plugin.set(parameter, saved.values[parameter.id().to_u64()].to_f64()) }
+    let latency = if light == plugin.is_on(.Light) { 0 } else { hushward.vst3.LATENCY_CHANGED }
+    plugin.announce(hushward.vst3.VALUES_CHANGED | latency)
+    .Ok
+}
+
+pub fn create() -> Option<std.ffi.Ptr<hushward.object.Interface>> needs { std.Unsafe, hushward.object.Memory, ComponentSymbols, ProcessorSymbols, ControllerSymbols } {
+    let shared = Shared.new(Plugin.new())
+    let spare = shared.share()
+    let (.Some(state), .Some(audio)) = (hushward.object.publish(shared), hushward.object.publish(spare)) else { return .None }
+    let .Some(object) = hushward.object.create(state, audio, [component_methods(), processor_methods(), controller_methods()]) else {
+        hushward.object.discard<Plugin>(state)
+        hushward.object.discard<Plugin>(audio)
+        return .None
+    }
+    with(object, |plugin| plugin.object.store(object.raw(), .Release))
+    .Some(object)
+}
+
+pub fn query(this: std.ffi.Ptr<hushward.object.Interface>, id: hushward.vst3.Id, mut out: std.ffi.Ptr<hushward.object.Interface>) -> hushward.vst3.Outcome needs { std.Unsafe } {
+    let index: Option<u64> = if id == hushward.vst3.UNKNOWN || id == hushward.vst3.PLUGIN_BASE || id == hushward.vst3.COMPONENT {
+        .Some(0)
+    } else if id == hushward.vst3.PROCESSOR {
+        .Some(1)
+    } else if id == hushward.vst3.CONTROLLER {
+        .Some(2)
+    } else {
+        .None
+    }
+    let .Some(i) = index else {
+        out = std.ffi.Ptr.null()
+        return .NoInterface
+    }
+    let object = with(this, |plugin| {
+        let _ = plugin.references.fetch_add(1, .Relaxed)
+        plugin.object.load(.Acquire)
+    })
+    out = std.ffi.Ptr.from_raw<hushward.object.Interface>(object).add(i)
+    .Ok
+}
+
+pub fn retain(this: std.ffi.Ptr<hushward.object.Interface>) -> u32 needs { std.Unsafe } {
+    with(this, |plugin| plugin.references.fetch_add(1, .Relaxed) + 1)
+}
+
+pub fn release(this: std.ffi.Ptr<hushward.object.Interface>) -> u32 needs { std.Unsafe, hushward.object.Memory, hushward.host.Host, hushward.engine.Engine } {
+    let interface = this.read()
+    let (left, object) = with(this, |plugin| {
+        let left = plugin.references.fetch_sub(1, .AcqRel) - 1
+        if left == 0 {
+            plugin.stop()
+            plugin.set_handler(.None)
+        }
+        (left, plugin.object.load(.Acquire))
+    })
+    if left == 0 {
+        hushward.object.discard<Plugin>(interface.audio)
+        hushward.object.discard<Plugin>(interface.state)
+        hushward.object.Memory.free(std.ffi.Ptr.from_raw(object))
+    }
+    left
+}
+
+pub fn terminate(this: std.ffi.Ptr<hushward.object.Interface>) -> i32 needs { std.Unsafe, hushward.host.Host, hushward.engine.Engine } {
+    with(this, |plugin| {
+        plugin.stop()
+        plugin.set_handler(.None)
+    })
+    hushward.vst3.Outcome.Ok.code()
+}

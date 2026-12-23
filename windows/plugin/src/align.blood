@@ -1,0 +1,48 @@
+namespace hushward.align
+
+@derive(Copy)
+pub struct Aligner {
+    priv latency: u64
+    priv delay: u64
+    priv base: Option<u64> = .None
+    priv read: u64 = 0
+}
+
+pub fn Aligner.new(latency: u64, delay: u64) -> Aligner { Aligner { latency, delay } }
+
+pub fn Aligner.start(mut a: Aligner, position: u64) -> bool {
+    let starting = a.base.is_none()
+    if starting {
+        a.base = .Some(position)
+        a.read = 0
+    }
+    starting
+}
+
+pub fn Aligner.stop(mut a: Aligner) { a.base = .None }
+
+pub fn Aligner.is_running(a: Aligner) -> bool { a.base.is_some() }
+
+pub fn Aligner.is_settled(a: Aligner, position: u64) -> bool {
+    if a.base is .Some(base) { position >= base + a.latency } else { false }
+}
+
+priv fn Aligner.wanted(a: Aligner, position: u64) -> Option<u64> {
+    let .Some(base) = a.base else { return .None }
+    if position + a.delay < base + a.latency { .None } else { .Some(position + a.delay - base - a.latency) }
+}
+
+pub fn Aligner.is_starved(a: Aligner, position: u64, source: hushward.ring.Ring) -> bool {
+    if a.wanted(position) is .Some(wanted) { a.is_settled(position) && a.read + source.len() <= wanted } else { false }
+}
+
+pub fn Aligner.take(mut a: Aligner, position: u64, source: hushward.ring.Ring) -> Option<f32> {
+    let .Some(wanted) = a.wanted(position) else { return .None }
+    while a.read < wanted {
+        if source.pop() is .None { return .None }
+        a.read += 1
+    }
+    let .Some(sample) = source.pop() else { return .None }
+    a.read += 1
+    if a.is_settled(position) && !sample.is_nan() { .Some(sample) } else { .None }
+}

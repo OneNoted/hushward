@@ -1,0 +1,127 @@
+namespace hushward.plugin
+
+pub extern service ComponentSymbols {
+    @c_symbol("hw_component_query") fn query() -> std.ffi.CFn<fn()>;
+    @c_symbol("hw_component_retain") fn retain() -> std.ffi.CFn<fn()>;
+    @c_symbol("hw_component_release") fn release() -> std.ffi.CFn<fn()>;
+    @c_symbol("hw_component_initialize") fn initialize() -> std.ffi.CFn<fn()>;
+    @c_symbol("hw_component_terminate") fn terminate() -> std.ffi.CFn<fn()>;
+    @c_symbol("hw_component_controller_class") fn controller_class() -> std.ffi.CFn<fn()>;
+    @c_symbol("hw_component_set_io_mode") fn set_io_mode() -> std.ffi.CFn<fn()>;
+    @c_symbol("hw_component_bus_count") fn bus_count() -> std.ffi.CFn<fn()>;
+    @c_symbol("hw_component_bus_info") fn bus_info() -> std.ffi.CFn<fn()>;
+    @c_symbol("hw_component_routing") fn routing() -> std.ffi.CFn<fn()>;
+    @c_symbol("hw_component_activate_bus") fn activate_bus() -> std.ffi.CFn<fn()>;
+    @c_symbol("hw_component_set_active") fn set_active() -> std.ffi.CFn<fn()>;
+    @c_symbol("hw_component_set_state") fn set_state() -> std.ffi.CFn<fn()>;
+    @c_symbol("hw_component_get_state") fn get_state() -> std.ffi.CFn<fn()>;
+}
+
+pub fn component_methods() -> Vec<std.ffi.CFn<fn()>> needs { ComponentSymbols } {
+    [
+        ComponentSymbols.query(),
+        ComponentSymbols.retain(),
+        ComponentSymbols.release(),
+        ComponentSymbols.initialize(),
+        ComponentSymbols.terminate(),
+        ComponentSymbols.controller_class(),
+        ComponentSymbols.set_io_mode(),
+        ComponentSymbols.bus_count(),
+        ComponentSymbols.bus_info(),
+        ComponentSymbols.routing(),
+        ComponentSymbols.activate_bus(),
+        ComponentSymbols.set_active(),
+        ComponentSymbols.set_state(),
+        ComponentSymbols.get_state(),
+    ]
+}
+
+@c_fn("hw_component_query")
+pub fn component_query(this: std.ffi.Ptr<hushward.object.Interface>, id: std.ffi.Ptr<hushward.vst3.Id>, mut out: std.ffi.Ptr<hushward.object.Interface>) -> i32 {
+    provide { std.Unsafe } { query(this, id.read(), mut out).code() }
+}
+
+@c_fn("hw_component_retain")
+pub fn component_retain(this: std.ffi.Ptr<hushward.object.Interface>) -> u32 {
+    provide { std.Unsafe } { retain(this) }
+}
+
+@c_fn("hw_component_release")
+pub fn component_release(this: std.ffi.Ptr<hushward.object.Interface>) -> u32 {
+    provide { std.Unsafe, hushward.object.Memory, hushward.host.Host, hushward.engine.Engine } { release(this) }
+}
+
+@c_fn("hw_component_initialize")
+pub fn component_initialize(this: std.ffi.Ptr<hushward.object.Interface>, context: Option<std.ffi.Ptr<()>>) -> i32 {
+    hushward.vst3.Outcome.Ok.code()
+}
+
+@c_fn("hw_component_terminate")
+pub fn component_terminate(this: std.ffi.Ptr<hushward.object.Interface>) -> i32 {
+    provide { std.Unsafe, hushward.host.Host, hushward.engine.Engine } { terminate(this) }
+}
+
+@c_fn("hw_component_controller_class")
+pub fn component_controller_class(this: std.ffi.Ptr<hushward.object.Interface>, out: Option<std.ffi.MutPtr<hushward.vst3.Id>>) -> i32 {
+    hushward.vst3.Outcome.NotImplemented.code()
+}
+
+@c_fn("hw_component_set_io_mode")
+pub fn component_set_io_mode(this: std.ffi.Ptr<hushward.object.Interface>, mode: i32) -> i32 {
+    hushward.vst3.Outcome.NotImplemented.code()
+}
+
+@c_fn("hw_component_bus_count")
+pub fn component_bus_count(this: std.ffi.Ptr<hushward.object.Interface>, media: i32, direction: i32) -> i32 {
+    if media == hushward.vst3.AUDIO { 1 } else { 0 }
+}
+
+@c_fn("hw_component_bus_info")
+pub fn component_bus_info(this: std.ffi.Ptr<hushward.object.Interface>, media: i32, direction: i32, index: i32, mut info: hushward.vst3.BusInfo) -> i32 {
+    if media != hushward.vst3.AUDIO || index != 0 { return hushward.vst3.Outcome.InvalidArgument.code() }
+    provide { std.Unsafe } {
+        info.media = media
+        info.direction = direction
+        info.channels = with(this, |plugin| plugin.channels.load(.Relaxed)).to_i32()
+        info.name.write(if direction == hushward.vst3.INPUT { "Input" } else { "Output" })
+        info.kind = 0
+        info.flags = hushward.vst3.DEFAULT_ACTIVE
+    }
+    hushward.vst3.Outcome.Ok.code()
+}
+
+@c_fn("hw_component_routing")
+pub fn component_routing(this: std.ffi.Ptr<hushward.object.Interface>, input: Option<std.ffi.Ptr<()>>, output: Option<std.ffi.Ptr<()>>) -> i32 {
+    hushward.vst3.Outcome.NotImplemented.code()
+}
+
+@c_fn("hw_component_activate_bus")
+pub fn component_activate_bus(this: std.ffi.Ptr<hushward.object.Interface>, media: i32, direction: i32, index: i32, active: u8) -> i32 {
+    if media != hushward.vst3.AUDIO || index != 0 { return hushward.vst3.Outcome.InvalidArgument.code() }
+    provide { std.Unsafe } {
+        with(this, |plugin| if direction == hushward.vst3.INPUT {
+            plugin.is_listening.store(active != 0, .Relaxed)
+        } else {
+            plugin.is_sounding.store(active != 0, .Relaxed)
+        })
+    }
+    hushward.vst3.Outcome.Ok.code()
+}
+
+@c_fn("hw_component_set_active")
+pub fn component_set_active(this: std.ffi.Ptr<hushward.object.Interface>, active: u8) -> i32 {
+    provide { std.Unsafe, hushward.engine.Engine } {
+        with(this, |plugin| if active != 0 { plugin.start() } else { plugin.stop() })
+    }
+    hushward.vst3.Outcome.Ok.code()
+}
+
+@c_fn("hw_component_set_state")
+pub fn component_set_state(this: std.ffi.Ptr<hushward.object.Interface>, stream: Option<std.ffi.Ptr<hushward.host.Stream>>) -> i32 {
+    provide { std.Unsafe, hushward.host.Host } { with(this, |plugin| plugin.load(stream)).code() }
+}
+
+@c_fn("hw_component_get_state")
+pub fn component_get_state(this: std.ffi.Ptr<hushward.object.Interface>, stream: Option<std.ffi.Ptr<hushward.host.Stream>>) -> i32 {
+    provide { std.Unsafe, hushward.host.Host } { with(this, |plugin| plugin.save(stream)).code() }
+}

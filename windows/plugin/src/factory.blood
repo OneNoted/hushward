@@ -1,0 +1,139 @@
+namespace hushward.plugin
+
+const CLASS: hushward.vst3.Id = hushward.vst3.Id.new(0x6D1F0C52, 0x8A3B4E77, 0x9C25D4E1, 0x7B60F3A9)
+
+const FACTORY_KEY: std.hot.BoxKey<Shared<Factory>> = std.hot.box_key<Shared<Factory>>()
+
+pub struct Factory { priv references: Atomic<u32> }
+
+pub extern service FactorySymbols {
+    @c_symbol("hw_factory_query") fn query() -> std.ffi.CFn<fn()>;
+    @c_symbol("hw_factory_retain") fn retain() -> std.ffi.CFn<fn()>;
+    @c_symbol("hw_factory_release") fn release() -> std.ffi.CFn<fn()>;
+    @c_symbol("hw_factory_info") fn info() -> std.ffi.CFn<fn()>;
+    @c_symbol("hw_factory_classes") fn classes() -> std.ffi.CFn<fn()>;
+    @c_symbol("hw_factory_class_info") fn class_info() -> std.ffi.CFn<fn()>;
+    @c_symbol("hw_factory_create") fn create() -> std.ffi.CFn<fn()>;
+    @c_symbol("hw_factory_class_info2") fn class_info2() -> std.ffi.CFn<fn()>;
+}
+
+fn factory_methods() -> Vec<std.ffi.CFn<fn()>> needs { FactorySymbols } {
+    [
+        FactorySymbols.query(),
+        FactorySymbols.retain(),
+        FactorySymbols.release(),
+        FactorySymbols.info(),
+        FactorySymbols.classes(),
+        FactorySymbols.class_info(),
+        FactorySymbols.create(),
+        FactorySymbols.class_info2(),
+    ]
+}
+
+@export("ModuleEntry")
+pub fn module_entry(library: Option<std.ffi.Ptr<()>>) -> bool { library is .Some(_) }
+
+@export("ModuleExit")
+pub fn module_exit() -> bool { true }
+
+@export("InitDll")
+pub fn init_dll() -> bool { true }
+
+@export("ExitDll")
+pub fn exit_dll() -> bool { true }
+
+@export("GetPluginFactory")
+pub fn plugin_factory() -> Option<std.ffi.Ptr<hushward.object.Interface>> {
+    provide { std.Unsafe, hushward.object.Memory, FactorySymbols, hushward.win.Win } {
+        if std.os.target() is .Windows {
+            let module: u64 = 0
+            let _ = hushward.win.Win.find_module(hushward.win.PIN_MODULE, FactorySymbols.query(), mut module)
+        }
+        let state = hushward.object.publish(Shared.new(Factory { references: Atomic.new(1) }))?
+        hushward.object.create(state, 0, [factory_methods()])
+    }
+}
+
+priv fn count(this: std.ffi.Ptr<hushward.object.Interface>, body: |Atomic<u32>| -> u32 from { body }) -> u32 needs { std.Unsafe } {
+    let shared = hushward.object.share<Factory>(this.read().state, FACTORY_KEY)
+    defer shared.release()
+    shared.with(|factory| body(factory.references))
+}
+
+@c_fn("hw_factory_query")
+pub fn factory_query(this: std.ffi.Ptr<hushward.object.Interface>, id: std.ffi.Ptr<hushward.vst3.Id>, mut out: std.ffi.Ptr<hushward.object.Interface>) -> i32 {
+    provide { std.Unsafe } {
+        let wanted = id.read()
+        let known = wanted == hushward.vst3.UNKNOWN || wanted == hushward.vst3.FACTORY || wanted == hushward.vst3.FACTORY2
+        if known { let _ = count(this, |references| references.fetch_add(1, .Relaxed)) }
+        out = if known { this } else { std.ffi.Ptr.null() }
+        (if known { hushward.vst3.Outcome.Ok } else { hushward.vst3.Outcome.NoInterface }).code()
+    }
+}
+
+@c_fn("hw_factory_retain")
+pub fn factory_retain(this: std.ffi.Ptr<hushward.object.Interface>) -> u32 {
+    provide { std.Unsafe } { count(this, |references| references.fetch_add(1, .Relaxed) + 1) }
+}
+
+@c_fn("hw_factory_release")
+pub fn factory_release(this: std.ffi.Ptr<hushward.object.Interface>) -> u32 {
+    provide { std.Unsafe, hushward.object.Memory } {
+        let left = count(this, |references| references.fetch_sub(1, .AcqRel) - 1)
+        if left == 0 {
+            hushward.object.discard<Factory>(this.read().state)
+            hushward.object.Memory.free(this)
+        }
+        left
+    }
+}
+
+@c_fn("hw_factory_info")
+pub fn factory_info(this: std.ffi.Ptr<hushward.object.Interface>, mut info: hushward.vst3.FactoryInfo) -> i32 {
+    hushward.vst3.write_text(mut info.vendor, "OneNoted")
+    hushward.vst3.write_text(mut info.url, "https://github.com/OneNoted/hushward")
+    hushward.vst3.write_text(mut info.email, "")
+    info.flags = hushward.vst3.UNICODE
+    hushward.vst3.Outcome.Ok.code()
+}
+
+@c_fn("hw_factory_classes")
+pub fn factory_classes(this: std.ffi.Ptr<hushward.object.Interface>) -> i32 { 1 }
+
+fn describe_class(mut info: hushward.vst3.ClassInfo) {
+    info.class = CLASS
+    info.instances = hushward.vst3.MANY_INSTANCES
+    hushward.vst3.write_text(mut info.category, "Audio Module Class")
+    hushward.vst3.write_text(mut info.name, "Hushward")
+}
+
+@c_fn("hw_factory_class_info")
+pub fn factory_class_info(this: std.ffi.Ptr<hushward.object.Interface>, index: i32, mut info: hushward.vst3.ClassInfo) -> i32 {
+    if index != 0 { return hushward.vst3.Outcome.InvalidArgument.code() }
+    describe_class(mut info)
+    hushward.vst3.Outcome.Ok.code()
+}
+
+@c_fn("hw_factory_create")
+pub fn factory_create(this: std.ffi.Ptr<hushward.object.Interface>, class: std.ffi.Ptr<hushward.vst3.Id>, id: std.ffi.Ptr<hushward.vst3.Id>, mut out: std.ffi.Ptr<hushward.object.Interface>) -> i32 {
+    out = std.ffi.Ptr.null()
+    provide { std.Unsafe, hushward.object.Memory, hushward.host.Host, hushward.engine.Engine, ComponentSymbols, ProcessorSymbols, ControllerSymbols } {
+        if class.read() != CLASS { return hushward.vst3.Outcome.NoInterface.code() }
+        let .Some(plugin) = create() else { return hushward.vst3.Outcome.False.code() }
+        let outcome = query(plugin, id.read(), mut out)
+        let _ = release(plugin)
+        outcome.code()
+    }
+}
+
+@c_fn("hw_factory_class_info2")
+pub fn factory_class_info2(this: std.ffi.Ptr<hushward.object.Interface>, index: i32, mut info: hushward.vst3.ClassInfo2) -> i32 {
+    if index != 0 { return hushward.vst3.Outcome.InvalidArgument.code() }
+    describe_class(mut info.base)
+    info.flags = 0
+    hushward.vst3.write_text(mut info.kinds, "Fx|Restoration")
+    hushward.vst3.write_text(mut info.vendor, "OneNoted")
+    hushward.vst3.write_text(mut info.version, "0.1.0")
+    hushward.vst3.write_text(mut info.sdk, "VST 3.7.9")
+    hushward.vst3.Outcome.Ok.code()
+}

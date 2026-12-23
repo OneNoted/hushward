@@ -1,0 +1,33 @@
+namespace hushward.spectrum
+
+test "sound comes back unchanged and exactly on time" {
+    for rate in [16000u32, 22050, 44100, 48000, 96000] {
+        let spectrum = Spectrum.new(rate)
+        let size = spectrum.size()
+        let hop = size / 2
+        let input = hushward.signal.voice(rate, 0.2)
+        let bins = Vec.filled(spectrum.bins(), hushward.model.Bin {})
+        let window = Vec.filled(size, 0.0f32)
+        let sum = Vec.filled(size, 0.0f32)
+        let weight = Vec.filled(size, 0.0f32)
+        let compared: u64 = 0
+        for part in 0..input.len() / hop {
+            std.slice.copy_within(mut window, 0, hop, hop)
+            let _ = std.slice.copy_from(mut window[hop..], input.view_of()[part * hop..(part + 1) * hop])
+            spectrum.analyze(window, mut bins)
+            spectrum.synthesize(bins, mut sum, mut weight)
+            for i in 0..hop {
+                let made = part * hop + i
+                if made >= 2 * hop {
+                    assert (sum[i] / weight[i] - input[made - delay(rate)]).abs() < 1e-4
+                    compared += 1
+                }
+            }
+            std.slice.copy_within(mut sum, 0, hop, hop)
+            std.slice.copy_within(mut weight, 0, hop, hop)
+            std.slice.fill(mut sum[hop..], 0.0)
+            std.slice.fill(mut weight[hop..], 0.0)
+        }
+        assert compared > hop
+    }
+}

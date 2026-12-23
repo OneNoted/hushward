@@ -1,9 +1,10 @@
+use crate::devices::{self, Pick};
 use crate::{
-    devices::{self, Pick},
     model::Model,
     pacer::Pacer,
     resample::Converter,
     stream::{Stream, Timing},
+    tune::HOST_RATE,
 };
 use anyhow::{Context, Result, anyhow, bail};
 use cpal::{
@@ -179,8 +180,8 @@ impl Session {
             _streams: [recording, playing],
             microphone,
             speaker,
-            from_mic: Converter::new(input_rate, options.rate)?,
-            to_speaker: Converter::new(options.rate, output_rate)?,
+            from_mic: Converter::new(input_rate, HOST_RATE)?,
+            to_speaker: Converter::new(HOST_RATE, output_rate)?,
             speaker_rate: output_rate as usize,
             health,
             route: Route {
@@ -197,7 +198,7 @@ impl Session {
         stop: &AtomicBool,
         end: Option<Instant>,
     ) -> Result<()> {
-        let mut stream = Stream::new(options.rate, options.timing)?;
+        let mut stream = Stream::new(HOST_RATE, options.rate, options.timing)?;
         let (mut raw, mut clean, mut resampled, mut ready) =
             (vec![0.0; 4096], Vec::new(), Vec::new(), Vec::new());
         let mut pacer = Pacer::new(self.speaker_rate);

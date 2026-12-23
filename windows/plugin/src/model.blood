@@ -1,0 +1,532 @@
+namespace hushward.model
+
+const WIDTH: u64 = 64
+const INNER: u64 = 256
+const STATES: u64 = 16
+const TAPS: u64 = 4
+const SELECT: u64 = 48
+const DEPTH: u64 = 17
+const LANES: u64 = 8
+
+@derive(Copy, Eq, Show)
+pub struct Bin { pub re: f32 = 0.0, pub im: f32 = 0.0 }
+
+@inline(always)
+priv fn lanes(xs: [f32], at: u64) -> simd<f32, 8> { std.simd.f32x8.load_slice(xs, at) }
+
+@inline(always)
+priv fn put(mut xs: [f32], at: u64, v: simd<f32, 8>) { std.simd.f32x8.store_slice(v, mut xs, at) }
+
+priv fn copy(mut to: [f32], from: [f32]) requires to.len() == from.len() { let _ = to.copy_from(from) }
+
+priv fn add(mut xs: [f32], more: [f32]) requires xs.len() == more.len() {
+    for i in 0..xs.len() / LANES { put(mut xs, i * LANES, lanes(xs, i * LANES) + lanes(more, i * LANES)) }
+}
+
+priv fn fill_rows(mut xs: [f32], row: [f32]) {
+    for i in 0..xs.len() / row.len() { copy(mut xs[i * row.len()..(i + 1) * row.len()], row) }
+}
+
+priv struct Norm {
+    scale: Vec<f32>
+    bias: Vec<f32>
+    slope: Option<Vec<f32>>
+}
+
+priv fn load_norm(w: hushward.weights.Weights, name: str) -> Norm fails { hushward.weights.Error } {
+    Norm { scale: w.load("$name.weight", WIDTH)?, bias: w.load("$name.bias", WIDTH)?, slope: .None }
+}
+
+priv fn load_curved_norm(w: hushward.weights.Weights, name: str, slope: str) -> Norm fails { hushward.weights.Error } {
+    Norm { slope: .Some(w.load("$slope.weight", WIDTH)?), ..load_norm(w, name)? }
+}
+
+priv fn Norm.apply(norm: Norm, mut rows: [f32]) {
+    for i in 0..rows.len() / WIDTH { norm.apply_row(mut rows[i * WIDTH..(i + 1) * WIDTH]) }
+}
+
+priv fn Norm.apply_row(norm: Norm, mut row: [f32]) requires row.len() == WIDTH {
+    let sum = std.simd.f32x8.splat(0.0)
+    for i in 0..WIDTH / LANES { sum = sum + lanes(row, i * LANES) }
+    let mean = std.simd.f32x8.splat(std.simd.f32x8.reduce_add(sum) / WIDTH.to_f32())
+    let squares = std.simd.f32x8.splat(0.0)
+    for i in 0..WIDTH / LANES {
+        let v = lanes(row, i * LANES) - mean
+        squares = std.simd.f32x8.fma(v, v, squares)
+    }
+    let inverse = std.simd.f32x8.splat(1.0 / (std.simd.f32x8.reduce_add(squares) / WIDTH.to_f32() + 1e-5).sqrt())
+    for i in 0..WIDTH / LANES {
+        let at = i * LANES
+        let v = std.simd.f32x8.fma((lanes(row, at) - mean) * inverse, lanes(norm.scale, at), lanes(norm.bias, at))
+        if norm.slope is .Some(slope) {
+            v = std.simd.f32x8.select(v > std.simd.f32x8.splat(0.0), v, v * lanes(slope, at))
+        }
+        put(mut row, at, v)
+    }
+}
+
+priv struct History {
+    data: Vec<f32>
+    frame: u64
+    width: u64
+    depth: u64
+    at: u64 = 0
+}
+
+priv fn History.new(positions: u64, width: u64, depth: u64) -> History {
+    let frame = (positions + 2) * width
+    History { data: Vec.filled(frame * depth, 0.0), frame, width, depth }
+}
+
+priv fn History.push(mut h: History, values: [f32]) {
+    h.at = (h.at + 1) % h.depth
+    let start = h.at * h.frame + h.width
+    copy(mut h.data[start..start + values.len()], values)
+}
+
+priv fn History.back(h: History, steps: u64) -> [f32] {
+    let slot = (h.at + h.depth - steps) % h.depth
+    h.data.view_of()[slot * h.frame..(slot + 1) * h.frame]
+}
+
+@derive(Copy)
+priv struct Shape { inputs: u64 = WIDTH, outputs: u64 = WIDTH, groups: u64 = 1, taps: u64 = 1, span: u64 = 1 }
+
+priv struct Conv {
+    parts: Vec<hushward.dense.Matrix>
+    bias: Vec<f32>
+    taps: u64
+    span: u64
+}
+
+priv fn load_conv(w: hushward.weights.Weights, name: str, shape: Shape) -> Conv fails { hushward.weights.Error } {
+    let Shape { inputs, outputs, groups, taps, span } = shape
+    let total = groups * inputs
+    let raw = w.load("$name.weight", outputs * total * taps * span)?
+    let parts: Vec<hushward.dense.Matrix> = Vec.with_capacity(groups * taps * span)
+    for part in 0..groups * taps * span {
+        let group = part / (taps * span)
+        let within = part % (taps * span)
+        parts.push(hushward.dense.Matrix.new(inputs, outputs, { output, input =>
+            raw[(output * total + group * inputs + input) * taps * span + within]
+        }))
+    }
+    Conv { parts: move parts, bias: w.load("$name.bias", outputs)?, taps, span }
+}
+
+@derive(Copy)
+priv struct Reach { dilation: u64 = 1, stride: u64 = 1, offset: u64 = 0 }
+
+priv fn Conv.start(conv: Conv, mut out: [f32]) { fill_rows(mut out, conv.bias) }
+
+priv fn Conv.add(conv: Conv, group: u64, input: History, reach: Reach, mut out: [f32]) {
+    let rows = out.len() / conv.bias.len()
+    for tap in 0..conv.taps {
+        let frame = input.back((conv.taps - 1 - tap) * reach.dilation)
+        for shift in 0..conv.span {
+            let part = (group * conv.taps + tap) * conv.span + shift
+            conv.parts[part].add_product(frame[(shift + reach.offset) * input.width..], reach.stride * input.width, rows, mut out)
+        }
+    }
+}
+
+priv fn Conv.run(conv: Conv, input: History, reach: Reach, mut out: [f32]) {
+    conv.start(mut out)
+    conv.add(0, input, reach, mut out)
+}
+
+priv struct DenseLayer { conv: Conv, norm: Norm }
+
+priv struct DenseBlock {
+    layers: Vec<DenseLayer>
+    past: Vec<History>
+}
+
+priv fn load_dense(w: hushward.weights.Weights, name: str, positions: u64) -> DenseBlock fails { hushward.weights.Error } {
+    let layers: Vec<DenseLayer> = Vec.with_capacity(4)
+    for i in 0..4u64 {
+        let layer = "$name.dense_block.$i"
+        layers.push(DenseLayer {
+            conv: load_conv(w, "$layer.1", Shape { groups: i + 1, taps: 3, span: 3 })?,
+            norm: load_curved_norm(w, "$layer.2.norm", "$layer.3")?,
+        })
+    }
+    DenseBlock { layers: move layers, past: [History.new(positions, WIDTH, DEPTH) for _ in 0..4u64] }
+}
+
+priv fn DenseBlock.run(mut block: DenseBlock, mut x: [f32]) {
+    for i in 0..block.layers.len() {
+        block.past[i].push(x)
+        block.layers[i].conv.start(mut x)
+        for group in 0..=i { block.layers[i].conv.add(group, block.past[i - group], Reach { dilation: 1 << i }, mut x) }
+        block.layers[i].norm.apply(mut x)
+    }
+}
+
+priv struct Work {
+    mixed: Vec<f32>
+    inner: Vec<f32>
+    select: Vec<f32>
+    gated: Vec<f32>
+    out: Vec<f32>
+    state: Vec<f32>
+    delta: Vec<f32>
+    drive: Vec<f32>
+    sum: Vec<f32>
+}
+
+priv fn new_work(rows: u64) -> Work {
+    Work {
+        mixed: Vec.filled(rows * 2 * INNER, 0.0),
+        inner: Vec.filled(rows * INNER, 0.0),
+        select: Vec.filled(rows * SELECT, 0.0),
+        gated: Vec.filled(rows * INNER, 0.0),
+        out: Vec.filled(rows * WIDTH, 0.0),
+        state: Vec.filled(STATES * INNER, 0.0),
+        delta: Vec.filled(INNER, 0.0),
+        drive: Vec.filled(INNER, 0.0),
+        sum: Vec.filled(INNER, 0.0),
+    }
+}
+
+priv struct Mamba {
+    enter: hushward.dense.Matrix
+    taps: Vec<f32>
+    taps_bias: Vec<f32>
+    select: hushward.dense.Matrix
+    rate: Vec<f32>
+    rate_bias: Vec<f32>
+    decay: Vec<f32>
+    skip: Vec<f32>
+    leave: hushward.dense.Matrix
+}
+
+priv fn load_linear(w: hushward.weights.Weights, name: str, inputs: u64, outputs: u64) -> hushward.dense.Matrix fails { hushward.weights.Error } {
+    let raw = w.load("$name.weight", inputs * outputs)?
+    hushward.dense.Matrix.new(inputs, outputs, { output, input => raw[output * inputs + input] })
+}
+
+priv fn load_turned(w: hushward.weights.Weights, name: str, columns: u64) -> Vec<f32> fails { hushward.weights.Error } {
+    let raw = w.load(name, INNER * columns)?
+    [raw[i % INNER * columns + i / INNER] for i in 0..INNER * columns]
+}
+
+priv fn load_mamba(w: hushward.weights.Weights, name: str) -> Mamba fails { hushward.weights.Error } {
+    Mamba {
+        enter: load_linear(w, "$name.in_proj", WIDTH, 2 * INNER)?,
+        taps: load_turned(w, "$name.conv1d.weight", TAPS)?,
+        taps_bias: w.load("$name.conv1d.bias", INNER)?,
+        select: load_linear(w, "$name.x_proj", INNER, TAPS + 2 * STATES)?,
+        rate: load_turned(w, "$name.dt_proj.weight", TAPS)?,
+        rate_bias: w.load("$name.dt_proj.bias", INNER)?,
+        decay: [-a.exp() for a in load_turned(w, "$name.A_log", STATES)?],
+        skip: w.load("$name.D", INNER)?,
+        leave: load_linear(w, "$name.out_proj", INNER, WIDTH)?,
+    }
+}
+
+priv fn Mamba.widen(m: Mamba, x: [f32], rows: u64, mut work: Work) {
+    std.slice.fill(mut work.mixed, 0.0)
+    m.enter.add_product(x, WIDTH, rows, mut work.mixed)
+}
+
+priv fn Mamba.convolve(m: Mamba, mut out: [f32], tap: u64, input: [f32]) requires out.len() == INNER && input.len() == INNER {
+    let taps = m.taps.view_of()[tap * INNER..(tap + 1) * INNER]
+    for i in 0..INNER / LANES {
+        let at = i * LANES
+        put(mut out, at, std.simd.f32x8.fma(lanes(taps, at), lanes(input, at), lanes(out, at)))
+    }
+}
+
+priv fn Mamba.choose(m: Mamba, rows: u64, mut work: Work) {
+    for i in 0..work.inner.len() / LANES {
+        let v = hushward.dense.silu(lanes(work.inner, i * LANES))
+        put(mut work.inner, i * LANES, v)
+    }
+    std.slice.fill(mut work.select, 0.0)
+    m.select.add_product(work.inner, INNER, rows, mut work.select)
+}
+
+priv fn Mamba.advance(m: Mamba, row: u64, mut work: Work, mut state: [f32]) {
+    let inner = work.inner.view_of()[row * INNER..(row + 1) * INNER]
+    let select = work.select.view_of()[row * SELECT..(row + 1) * SELECT]
+    let gate = work.mixed.view_of()[(2 * row + 1) * INNER..(2 * row + 2) * INNER]
+    for i in 0..INNER / LANES {
+        let at = i * LANES
+        let sum = lanes(m.rate_bias, at)
+        for k in 0..TAPS { sum = std.simd.f32x8.fma(lanes(m.rate, k * INNER + at), std.simd.f32x8.splat(select[k]), sum) }
+        let delta = hushward.dense.softplus(sum)
+        put(mut work.delta, at, delta)
+        put(mut work.drive, at, delta * lanes(inner, at))
+    }
+    let scan = hushward.dense.Scan {
+        delta: work.delta,
+        drive: work.drive,
+        decay: m.decay,
+        enter: select[TAPS..TAPS + STATES],
+        leave: select[TAPS + STATES..TAPS + 2 * STATES],
+    }
+    scan.advance(mut state, mut work.sum)
+    for i in 0..INNER / LANES {
+        let at = i * LANES
+        let mixed = std.simd.f32x8.fma(lanes(m.skip, at), lanes(inner, at), lanes(work.sum, at))
+        put(mut work.gated, row * INNER + at, mixed * hushward.dense.silu(lanes(gate, at)))
+    }
+}
+
+priv fn Mamba.narrow(m: Mamba, x: [f32], rows: u64, mut work: Work) {
+    std.slice.fill(mut work.out, 0.0)
+    m.leave.add_product(work.gated, INNER, rows, mut work.out)
+    add(mut work.out, x)
+}
+
+@derive(Copy)
+priv enum Order { Up, Down }
+
+priv fn Order.earlier(order: Order, row: u64, back: u64, rows: u64) -> Option<u64> {
+    match order {
+        .Up => if row >= back { .Some(row - back) } else { .None },
+        .Down => if row + back < rows { .Some(row + back) } else { .None },
+    }
+}
+
+priv fn Mamba.sweep(m: Mamba, x: [f32], rows: u64, order: Order, mut work: Work) {
+    m.widen(x, rows, mut work)
+    for row in 0..rows {
+        copy(mut work.inner[row * INNER..(row + 1) * INNER], m.taps_bias)
+        for tap in 0..TAPS {
+            if order.earlier(row, TAPS - 1 - tap, rows) is .Some(from) {
+                m.convolve(mut work.inner[row * INNER..(row + 1) * INNER], tap, work.mixed.view_of()[2 * from * INNER..(2 * from + 1) * INNER])
+            }
+        }
+    }
+    m.choose(rows, mut work)
+    let state = std.mem.take(mut work.state)
+    std.slice.fill(mut state, 0.0)
+    for step in 0..rows { m.advance(if order is .Up { step } else { rows - 1 - step }, mut work, mut state) }
+    work.state = move state
+    m.narrow(x, rows, mut work)
+}
+
+priv struct TimeLayer {
+    mamba: Mamba
+    project: hushward.dense.Matrix
+    bias: Vec<f32>
+    norm: Norm
+    recent: Vec<f32>
+    state: Vec<f32>
+}
+
+priv fn load_time(w: hushward.weights.Weights, name: str, rows: u64) -> TimeLayer fails { hushward.weights.Error } {
+    TimeLayer {
+        mamba: load_mamba(w, "$name.forward_blocks")?,
+        project: load_linear(w, "$name.output_proj", WIDTH, WIDTH)?,
+        bias: w.load("$name.output_proj.bias", WIDTH)?,
+        norm: load_norm(w, "$name.norm")?,
+        recent: Vec.filled(rows * (TAPS - 1) * INNER, 0.0),
+        state: Vec.filled(rows * STATES * INNER, 0.0),
+    }
+}
+
+priv fn TimeLayer.run(mut layer: TimeLayer, mut x: [f32], mut work: Work, mut next: [f32]) {
+    let rows = x.len() / WIDTH
+    let kept = (TAPS - 1) * INNER
+    layer.mamba.widen(x, rows, mut work)
+    for row in 0..rows {
+        let out = work.inner.slice_mut(row * INNER, (row + 1) * INNER)
+        let now = work.mixed.view_of()[2 * row * INNER..(2 * row + 1) * INNER]
+        let recent = layer.recent.slice_mut(row * kept, (row + 1) * kept)
+        copy(mut out, layer.mamba.taps_bias)
+        for tap in 0..TAPS - 1 { layer.mamba.convolve(mut out, tap, recent[tap * INNER..(tap + 1) * INNER]) }
+        layer.mamba.convolve(mut out, TAPS - 1, now)
+        recent.copy_within(0, INNER, kept - INNER)
+        copy(mut recent[kept - INNER..], now)
+    }
+    layer.mamba.choose(rows, mut work)
+    let size = STATES * INNER
+    for row in 0..rows { layer.mamba.advance(row, mut work, mut layer.state[row * size..(row + 1) * size]) }
+    layer.mamba.narrow(x, rows, mut work)
+    fill_rows(mut next, layer.bias)
+    layer.project.add_product(work.out, WIDTH, rows, mut next)
+    layer.norm.apply(mut next)
+    add(mut x, next)
+}
+
+priv struct Side { mamba: Mamba, project: hushward.dense.Matrix }
+
+priv struct FreqLayer {
+    up: Side
+    down: Side
+    bias: Vec<f32>
+    norm: Norm
+}
+
+priv fn load_freq(w: hushward.weights.Weights, name: str) -> FreqLayer fails { hushward.weights.Error } {
+    let project = w.load("$name.output_proj.weight", WIDTH * 2 * WIDTH)?
+    FreqLayer {
+        up: Side {
+            mamba: load_mamba(w, "$name.forward_blocks")?,
+            project: hushward.dense.Matrix.new(WIDTH, WIDTH, { output, input => project[2 * output * WIDTH + input] }),
+        },
+        down: Side {
+            mamba: load_mamba(w, "$name.backward_blocks")?,
+            project: hushward.dense.Matrix.new(WIDTH, WIDTH, { output, input => project[(2 * output + 1) * WIDTH + input] }),
+        },
+        bias: w.load("$name.output_proj.bias", WIDTH)?,
+        norm: load_norm(w, "$name.norm")?,
+    }
+}
+
+priv fn Side.run(side: Side, x: [f32], order: Order, mut work: Work, mut next: [f32]) {
+    let rows = x.len() / WIDTH
+    side.mamba.sweep(x, rows, order, mut work)
+    side.project.add_product(work.out, WIDTH, rows, mut next)
+}
+
+priv fn FreqLayer.run(layer: FreqLayer, mut x: [f32], mut work: Work, mut next: [f32]) {
+    fill_rows(mut next, layer.bias)
+    layer.up.run(x, .Up, mut work, mut next)
+    layer.down.run(x, .Down, mut work, mut next)
+    layer.norm.apply(mut next)
+    add(mut x, next)
+}
+
+priv struct Head { weight: Vec<f32>, bias: f32 }
+
+priv struct Decoder {
+    dense: DenseBlock
+    widen: Conv
+    widen_norm: Norm
+    smooth: Conv
+    smooth_norm: Norm
+    narrow: History
+    wide: History
+    heads: Vec<Head>
+    x: Vec<f32>
+    pairs: Vec<f32>
+    y: Vec<f32>
+    out: Vec<f32>
+}
+
+priv fn load_decoder(w: hushward.weights.Weights, name: str, heads: [str], rows: u64) -> Decoder fails { hushward.weights.Error } {
+    let loaded: Vec<Head> = Vec.with_capacity(heads.len())
+    for head in heads {
+        loaded.push(Head { weight: w.load("$name.$head.weight", WIDTH)?, bias: w.load("$name.$head.bias", 1)?[0] })
+    }
+    Decoder {
+        dense: load_dense(w, "$name.dense_block", rows)?,
+        widen: load_conv(w, "$name.up_conv1.0.conv", Shape { outputs: 2 * WIDTH, span: 3 })?,
+        widen_norm: load_curved_norm(w, "$name.up_conv1.1.norm", "$name.up_conv1.2")?,
+        smooth: load_conv(w, "$name.up_conv2.0.conv", Shape { taps: 3 })?,
+        smooth_norm: load_curved_norm(w, "$name.up_conv2.1.norm", "$name.up_conv2.2")?,
+        narrow: History.new(rows, WIDTH, 1),
+        wide: History.new(2 * rows, WIDTH, 3),
+        heads: move loaded,
+        x: Vec.filled(rows * WIDTH, 0.0),
+        pairs: Vec.filled(rows * 2 * WIDTH, 0.0),
+        y: Vec.filled(2 * rows * WIDTH, 0.0),
+        out: Vec.filled(2 * rows * heads.len(), 0.0),
+    }
+}
+
+priv fn Decoder.run(mut d: Decoder, x: [f32]) {
+    copy(mut d.x, x)
+    d.dense.run(mut d.x)
+    d.narrow.push(d.x)
+    d.widen.run(d.narrow, Reach {}, mut d.pairs)
+    d.widen_norm.apply(mut d.pairs)
+    d.wide.push(d.pairs)
+    d.smooth.run(d.wide, Reach { offset: 1 }, mut d.y)
+    d.smooth_norm.apply(mut d.y)
+    let count = d.heads.len()
+    for row in 0..d.y.len() / WIDTH {
+        for h in 0..count {
+            let sum = std.simd.f32x8.splat(0.0)
+            for i in 0..WIDTH / LANES {
+                sum = std.simd.f32x8.fma(lanes(d.y, row * WIDTH + i * LANES), lanes(d.heads[h].weight, i * LANES), sum)
+            }
+            d.out[row * count + h] = d.heads[h].bias + std.simd.f32x8.reduce_add(sum)
+        }
+    }
+}
+
+priv struct Stage { time: TimeLayer, freq: FreqLayer }
+
+pub struct Model {
+    priv enter: Conv
+    priv enter_norm: Norm
+    priv input: History
+    priv dense: DenseBlock
+    priv reduce: Conv
+    priv reduce_norm: Norm
+    priv encoded: History
+    priv stages: Vec<Stage>
+    priv level: Decoder
+    priv turn: Decoder
+    priv work: Work
+    priv features: Vec<f32>
+    priv full: Vec<f32>
+    priv x: Vec<f32>
+    priv next: Vec<f32>
+}
+
+pub fn Model.load(w: hushward.weights.Weights, layers: u64, bins: u64) -> Model fails { hushward.weights.Error }
+    requires layers >= 3 && layers <= 12
+{
+    let positions = bins + 2
+    let rows = (positions - 3) / 2 + 1
+    let first = "dense_encoder.dense_conv_1_1"
+    let last = "dense_encoder.dense_conv_2"
+    let exit = layers - 1
+    let stages: Vec<Stage> = Vec.with_capacity(layers)
+    for i in 0..layers {
+        stages.push(Stage { time: load_time(w, "TSMamba.$i.time_mamba", rows)?, freq: load_freq(w, "TSMamba.$i.freq_mamba")? })
+    }
+    Model {
+        enter: load_conv(w, "$first.0", Shape { inputs: 2, taps: 3, span: 3 })?,
+        enter_norm: load_curved_norm(w, "$first.1.norm", "$first.2")?,
+        input: History.new(positions, 2, 3),
+        dense: load_dense(w, "dense_encoder.dense_block", positions)?,
+        reduce: load_conv(w, "$last.0", Shape { span: 3 })?,
+        reduce_norm: load_curved_norm(w, "$last.1.norm", "$last.2")?,
+        encoded: History.new(positions, WIDTH, 1),
+        stages: move stages,
+        level: load_decoder(w, "mask_decoder_list.$exit", ["final_conv"], rows)?,
+        turn: load_decoder(w, "phase_decoder_list.$exit", ["phase_conv_r", "phase_conv_i"], rows)?,
+        work: new_work(rows),
+        features: Vec.filled(positions * 2, 0.0),
+        full: Vec.filled(positions * WIDTH, 0.0),
+        x: Vec.filled(rows * WIDTH, 0.0),
+        next: Vec.filled(rows * WIDTH, 0.0),
+    }
+}
+
+pub fn Model.bins(m: Model) -> u64 { m.features.len() / 2 - 2 }
+
+pub fn Model.step(mut m: Model, spectrum: [Bin], mut out: [Bin]) requires spectrum.len() == m.bins() && out.len() == m.bins() {
+    for i in 0..spectrum.len() {
+        let Bin { re, im } = spectrum[i]
+        m.features[2 * i] = re.hypot(im).log1p()
+        m.features[2 * i + 1] = im.atan2(re)
+    }
+    m.input.push(m.features)
+    m.enter.run(m.input, Reach {}, mut m.full)
+    m.enter_norm.apply(mut m.full)
+    m.dense.run(mut m.full)
+    m.encoded.push(m.full)
+    m.reduce.run(m.encoded, Reach { stride: 2, offset: 1 }, mut m.x)
+    m.reduce_norm.apply(mut m.x)
+    for stage in mut m.stages {
+        stage.time.run(mut m.x, mut m.work, mut m.next)
+        stage.freq.run(mut m.x, mut m.work, mut m.next)
+    }
+    m.level.run(m.x)
+    m.turn.run(m.x)
+    for i in 0..out.len() {
+        let size = m.level.out[i].max(0.0).expm1()
+        let re = m.turn.out[2 * i]
+        let im = m.turn.out[2 * i + 1]
+        let length = re.hypot(im)
+        out[i] = if length > 0.0 { Bin { re: size * re / length, im: size * im / length } } else { Bin { re: size } }
+    }
+}

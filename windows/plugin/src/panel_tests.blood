@@ -1,0 +1,34 @@
+namespace hushward.panel
+
+test "clicks land on the control under them" {
+    assert control_at(339.0, 30.0) == .Some(.Power)
+    assert control_at(190.0, 94.0) == .Some(.Strength)
+    assert control_at(100.0, 140.0) == .Some(.Light)
+    assert control_at(280.0, 140.0) == .Some(.Best)
+    assert control_at(100.0, 200.0) is .None
+}
+
+test "the slider stops at both ends" {
+    assert strength_at(-50.0) == 0.0
+    assert strength_at(28.0) == 0.0
+    assert strength_at(190.0) == 0.5
+    assert strength_at(352.0) == 1.0
+    assert strength_at(900.0) == 1.0
+}
+
+test "the panel fills its window at every scale" {
+    let panel = Panel { strength: 0.5, light: true, off: false, light_ms: 64, best_ms: 68, health: .Cleaning { percent: 25 } }
+    for scale in [1.0f64, 1.25, 1.5, 2.0] {
+        let canvas = panel.draw(scale)
+        assert canvas.width == hushward.canvas.to_pixels(WIDTH, scale)
+        assert canvas.height == hushward.canvas.to_pixels(HEIGHT, scale)
+        assert canvas.pixels.len() == (canvas.width * canvas.height).to_u64()
+        assert canvas.pixels[0] == CRUST
+        assert canvas.pixels[canvas.pixels.len() - 1] == MANTLE
+    }
+}
+
+test "the status line says what is happening" {
+    assert Health.Cleaning { percent: 25 }.describe() == "cleaning, 25% of a core"
+    assert Health.Struggling { gaps: 3 }.describe() == "PC busy, 3 dropouts"
+}

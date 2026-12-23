@@ -1,0 +1,32 @@
+namespace hushward.ring
+
+test "samples come out in order across the seam" {
+    let ring = Ring.new(8)
+    let next: u64 = 0
+    let seen: u64 = 0
+    for _ in 0..5u64 {
+        assert ring.push(6, { i => (next + i).to_f32() }) == 6
+        next += 6
+        assert ring.pop() == .Some(seen.to_f32())
+        let rest = Vec.filled(5, 0.0f32)
+        assert ring.pop_into(mut rest)
+        for i in 0..5u64 { assert rest[i] == (seen + 1 + i).to_f32() }
+        seen += 6
+    }
+    assert ring.pop().is_none() && ring.len() == 0
+}
+
+test "a full ring refuses what does not fit" {
+    let ring = Ring.new(4)
+    assert ring.push(3, { _ => 1.0 }) == 3
+    assert ring.push(3, { _ => 2.0 }) == 1
+    let five = Vec.filled(5, 0.0f32)
+    assert !ring.pop_into(mut five)
+    ring.skip(3)
+    assert ring.pop() == .Some(2.0)
+    ring.skip(9)
+    assert ring.len() == 0
+    let _ = ring.push(2, { _ => 3.0 })
+    ring.clear()
+    assert ring.pop().is_none()
+}

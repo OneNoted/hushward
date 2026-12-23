@@ -1,0 +1,57 @@
+namespace hushward.weights
+
+@derive(Eq, Show)
+pub enum Error {
+    Truncated
+    Malformed
+    Missing { name: str }
+    WrongSize { name: str, found: u64, wanted: u64 }
+}
+
+@derive(Copy)
+priv struct Span { from: u64, to: u64 }
+
+pub struct Weights {
+    priv data: [u8]
+    priv spans: Map<str, Span>
+}
+
+pub fn Weights.parse(bytes: [u8]) -> Weights fails { Error } {
+    if bytes.len() < 8 { fail .Truncated }
+    let size = std.bytes.load_u64_le(bytes, 0)
+    if size > bytes.len() - 8 { fail .Truncated }
+    let data = bytes[8 + size..]
+    let spans = try { read_header(bytes[8..8 + size])? } catch {
+        std.json.Bad { .. } => fail .Malformed,
+        std.Malformed { .. } => fail .Malformed,
+        _ => ?,
+    }
+    for span in spans.values_view() {
+        if span.to > data.len() { fail .Truncated }
+    }
+    Weights { data, spans: move spans }
+}
+
+priv fn read_header(header: [u8]) -> Map<str, Span> fails { Error, std.json.Bad, std.Malformed } {
+    let spans: Map<str, Span> = Map.new()
+    let fields = std.json.Cursor.new(header)
+    while fields.next_field()? is .Some(entry) {
+        let name = std.text.from_utf8_slice(entry.key_raw)?
+        if name == "__metadata__" { continue }
+        let offsets = entry.value.field("data_offsets")?
+        let span = Span { from: offsets.index(0)?.as_u64()?, to: offsets.index(1)?.as_u64()? }
+        if entry.value.field("dtype")?.as_str()? != "F32" || span.from > span.to || (span.to - span.from) % 4 != 0 {
+            fail .Malformed
+        }
+        spans.insert(move name, span)
+    }
+    move spans
+}
+
+pub fn Weights.load(w: Weights, name: str, wanted: u64) -> Vec<f32> fails { Error } {
+    let .Some(span) = w.spans.get_view(name) else { fail .Missing { name: name.clone() } }
+    let found = (span.to - span.from) / 4
+    if found != wanted { fail .WrongSize { name: name.clone(), found, wanted } }
+    let bytes = w.data[span.from..span.to]
+    [std.f32.from_bits(std.bytes.load_u32_le(bytes, i * 4)) for i in 0..found]
+}

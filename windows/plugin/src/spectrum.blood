@@ -1,0 +1,56 @@
+namespace hushward.spectrum
+
+const OVERLAP: u64 = 4
+
+priv fn even(n: u64) -> u64 { n + n % 2 }
+
+pub fn window_size(rate: u32) -> u64 { even(320 * rate.to_u64() / 8000) }
+
+pub fn delay(rate: u32) -> u64 { std.num.min(OVERLAP * even(40 * rate.to_u64() / 8000), window_size(rate) / 2) }
+
+priv fn rising(i: u64, steps: u64) -> f64 { 0.5 - 0.5 * (std.f64.PI * i.to_f64() / steps.to_f64()).cos() }
+
+pub struct Spectrum {
+    priv window: Vec<f64>
+    priv shape: Vec<f64>
+    priv lead: u64
+    priv fourier: hushward.fourier.Fourier
+    priv time: Vec<f64>
+}
+
+pub fn Spectrum.new(rate: u32) -> Spectrum {
+    let size = window_size(rate)
+    let half = size / 2
+    let rise = delay(rate)
+    let lead = half - rise
+    let window = [rising(i, half) for i in 0..size]
+    Spectrum {
+        shape: [if i < half { rising(i - lead, rise) } else { window[i] } for i in lead..size],
+        window: move window,
+        lead,
+        fourier: hushward.fourier.Fourier.new(size),
+        time: Vec.filled(size, 0.0),
+    }
+}
+
+pub fn Spectrum.size(s: Spectrum) -> u64 { s.window.len() }
+
+pub fn Spectrum.bins(s: Spectrum) -> u64 { s.size() / 2 + 1 }
+
+pub fn Spectrum.analyze(mut s: Spectrum, samples: [f32], mut out: [hushward.model.Bin]) requires samples.len() == s.size() {
+    for i in 0..samples.len() { s.time[i] = samples[i].to_f64() * s.window[i] }
+    s.fourier.forward(s.time, mut out)
+}
+
+pub fn Spectrum.synthesize(mut s: Spectrum, bins: [hushward.model.Bin], mut sum: [f32], mut weight: [f32])
+    requires sum.len() == s.size() && weight.len() == s.size()
+{
+    let empty: u64 = 0
+    for bin in bins { if bin.re == 0.0 && bin.im == 0.0 { empty += 1 } }
+    if empty * 2 > bins.len() { std.slice.fill(mut s.time, 0.0) } else { s.fourier.inverse(bins, mut s.time) }
+    let scale = 1.0 / s.size().to_f64()
+    for i in 0..s.shape.len() {
+        sum[i] += (s.time[s.lead + i] * scale * s.shape[i]).to_f32()
+        weight[i] += (s.window[s.lead + i] * s.shape[i]).to_f32()
+    }
+}

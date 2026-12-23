@@ -1,0 +1,36 @@
+namespace hushward.fourier
+
+priv fn check_size(size: u64) {
+    let time = [((i * i * 7 + i * 3) % 101).to_f64() / 50.0 - 1.0 for i in 0..size]
+    let plan = Fourier.new(size)
+    let bins = Vec.filled(size / 2 + 1, hushward.model.Bin {})
+    plan.forward(time, mut bins)
+    for k in [0u64, 1, 2, size / 5, size / 4, size / 2 - 1, size / 2] {
+        let re: f64 = 0.0
+        let im: f64 = 0.0
+        for i in 0..size {
+            let (sin, cos) = (std.f64.TAU * (i * k % size).to_f64() / size.to_f64()).sin_cos()
+            re += time[i] * cos
+            im -= time[i] * sin
+        }
+        assert (bins[k].re.to_f64() - re).abs() < 1e-4 && (bins[k].im.to_f64() - im).abs() < 1e-4
+    }
+    for end in [0u64, size / 2] { assert bins[end].im.to_bits() == 0 }
+    let back = Vec.filled(size, 0.0f64)
+    plan.inverse(bins, mut back)
+    for i in 0..size { assert (back[i] / size.to_f64() - time[i]).abs() < 1e-6 }
+}
+
+test "transforms match the plain definition at every plugin rate" {
+    for size in [640u64, 882, 1764, 1920, 3528, 3840, 7056, 7680] { check_size(size) }
+}
+
+test "odd sizes and primes work too" {
+    for size in [6u64, 22, 26, 1022] { check_size(size) }
+}
+
+test "factors multiply back" {
+    assert factors(1) == []
+    assert factors(882) == [2u64, 3, 3, 7, 7]
+    assert factors(457) == [457u64]
+}

@@ -1,0 +1,15 @@
+Package {
+    name: "hushward",
+    version: "0.1.0",
+    src: "src",
+    entry: "hushward.plugin",
+    ffi: Ffi {
+        symbols: ["hushward_*", "hw_*", "calloc", "free", "pthread_create", "pthread_join", "CreateThread", "WaitForSingleObject", "CloseHandle", "GetCurrentThread", "SetThreadPriority", "GetPluginFactory", "ModuleEntry", "ModuleExit", "InitDll", "ExitDll", "BeginPaint", "BitBlt", "CreateCompatibleBitmap", "CreateCompatibleDC", "CreateFontA", "CreateWindowExA", "DefWindowProcA", "DeleteDC", "DeleteObject", "DestroyWindow", "DrawTextA", "EndPaint", "GetDpiForSystem", "GetModuleHandleExA", "GetWindowLongPtrA", "InvalidateRect", "LoadCursorA", "RegisterClassExA", "ReleaseCapture", "SelectObject", "SetBkMode", "SetCapture", "SetDIBitsToDevice", "SetTextColor", "SetTimer", "SetWindowLongPtrA"],
+        common: Link {
+            c_sources: ["src/host.c"],
+        },
+        windows: Link {
+            libs: ["user32", "gdi32"],
+        },
+    },
+}

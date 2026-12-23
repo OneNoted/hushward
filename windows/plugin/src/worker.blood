@@ -1,0 +1,178 @@
+namespace hushward.worker
+
+const RETRY_SECONDS: i64 = 30
+
+@derive(Copy, Eq, Show)
+pub enum Mode { Best, Light }
+
+pub fn Mode.layers(mode: Mode) -> Vec<u64> { if mode is .Best { [8, 6, 4, 3] } else { [4, 3] } }
+
+pub fn Mode.compute_ms(mode: Mode) -> u64 { if mode is .Best { 18 } else { 14 } }
+
+pub struct Link {
+    pub state: Atomic<u32>
+    pub fault: Atomic<u32>
+    pub stop: Atomic<bool>
+    pub offline: Atomic<bool>
+    pub idle: Atomic<bool>
+    pub is_paused: Atomic<bool>
+    pub block: u64
+    pub micros: Atomic<u32>
+    pub gaps: Atomic<u32>
+    pub layers: Atomic<u32>
+    pub wake: std.sync.Semaphore
+    pub input: hushward.ring.Ring
+    pub output: hushward.ring.Ring
+}
+
+pub fn Link.new(rate: u32, block: u64) -> Link {
+    let capacity = std.num.max(rate, 1).to_u64() * 2 + block * 4
+    Link {
+        state: Atomic.new(hushward.engine.LOADING),
+        fault: Atomic.new(0u32),
+        stop: Atomic.new(false),
+        offline: Atomic.new(false),
+        idle: Atomic.new(false),
+        is_paused: Atomic.new(true),
+        block,
+        micros: Atomic.new(0u32),
+        gaps: Atomic.new(0u32),
+        layers: Atomic.new(0u32),
+        wake: std.sync.Semaphore.new(0),
+        input: hushward.ring.Ring.new(capacity),
+        output: hushward.ring.Ring.new(capacity),
+    }
+}
+
+pub fn Link.status(link: Link) -> hushward.engine.Status {
+    hushward.engine.Status {
+        state: link.state.load(.Acquire),
+        fault: hushward.fault.Fault.from_code(link.fault.load(.Relaxed)),
+        micros: link.micros.load(.Relaxed),
+        gaps: link.gaps.load(.Relaxed),
+        layers: link.layers.load(.Relaxed),
+    }
+}
+
+pub fn Link.give_up(link: Link, fault: hushward.fault.Fault) {
+    link.fault.store(fault.code(), .Relaxed)
+    link.state.store(hushward.engine.FAILED, .Release)
+}
+
+pub fn Link.is_serving(link: Link) -> bool {
+    !link.stop.load(.Acquire) && link.state.load(.SeqCst) == hushward.engine.READY
+}
+
+pub fn Link.is_preparing(link: Link) -> bool {
+    let state = link.state.load(.Acquire)
+    !link.stop.load(.Acquire) && (state == hushward.engine.LOADING || state == hushward.engine.RESTART)
+}
+
+pub fn Link.restart(link: Link) { link.state.store(hushward.engine.RESTART, .SeqCst) }
+
+pub fn Link.pause(link: Link) {
+    if !link.is_paused.swap(true, .SeqCst) { link.wake.release(1) }
+}
+
+pub fn Link.resume(link: Link) -> bool {
+    link.is_paused.store(false, .SeqCst)
+    let serving = link.is_serving()
+    if !serving { link.pause() }
+    serving
+}
+
+pub fn Link.request_stop(link: Link) {
+    link.stop.store(true, .Release)
+    link.wake.release(1)
+}
+
+pub linear struct Worker {
+    priv link: Shared<Link>
+    priv rate: u32
+    priv mode: Mode
+}
+
+pub fn Worker.new(move link: Shared<Link>, rate: u32, mode: Mode) -> Worker { Worker { link: move link, rate, mode } }
+
+pub fn Worker.release(move worker: Worker) {
+    let Worker { link, .. } = move worker
+    Shared.release(move link)
+}
+
+pub fn Worker.run(move worker: Worker) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, hushward.thread.Threads } {
+    let Worker { link, rate, mode } = move worker
+    link.with { l =>
+        if fetch(l) is .Some(bytes) {
+            let _ = hushward.log.write("ready at $rate Hz with blocks of ${l.block}")
+            let done: Option<()> = try { work(l, hushward.weights.Weights.parse(bytes)?, rate, mode)? }
+            if done.is_none() { report(l, .Model, "a part of the model is missing or damaged") }
+        }
+    }
+    Shared.release(move link)
+}
+
+priv fn report(link: Link, fault: hushward.fault.Fault, detail: str) needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    link.give_up(fault)
+    let _ = hushward.log.write("${fault.describe()}: $detail")
+}
+
+priv fn fetch(link: Link) -> Option<Vec<u8>> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
+    while !link.stop.load(.Acquire) {
+        try { return .Some(hushward.assets.load_model(link.stop)?) } catch {
+            hushward.assets.Error.Stopped => return .None,
+            hushward.assets.Error.NoDownloader { reason } => report(link, .Downloader, reason),
+            hushward.assets.Error.DownloadFailed { exit, reason } => report(link, hushward.fault.Fault.from_curl(exit), reason),
+            hushward.assets.Error.WrongFile { size } => report(link, .File, "got $size bytes"),
+            std.sys.IoError { kind, path } => report(link, .File, "$path: ${kind.message()}"),
+        }
+        let _ = link.wake.acquire_timeout(1, std.time.seconds(RETRY_SECONDS))
+    }
+    .None
+}
+
+priv fn work(link: Link, weights: hushward.weights.Weights, rate: u32, mode: Mode) needs { std.sys.Clock, hushward.thread.Threads } fails { hushward.weights.Error } {
+    let choices = mode.layers()
+    let choice: u64 = 0
+    hushward.thread.raise_priority()
+    while !link.stop.load(.Acquire) {
+        let live = hushward.live.Live.load(weights, choices[choice], rate)?
+        while !link.is_paused.load(.SeqCst) {
+            if link.stop.load(.Acquire) { return }
+            let _ = link.wake.acquire_timeout(1, std.time.millis(20))
+        }
+        link.input.clear()
+        link.layers.store(choices[choice].to_u32(), .Relaxed)
+        link.state.store(hushward.engine.READY, .SeqCst)
+        if is_too_slow(link, mut live, mode, choice + 1 < choices.len()) { choice += 1 }
+        link.restart()
+    }
+}
+
+priv fn is_too_slow(link: Link, mut live: hushward.live.Live, mode: Mode, spare: bool) -> bool needs { std.sys.Clock } {
+    let hop = live.hop()
+    let raw = Vec.filled(hop, 0.0f32)
+    let clean = Vec.filled(hop, 0.0f32)
+    let late: f32 = 0.0
+    let overdue = 3 * hop + 2 * link.block
+    while link.is_serving() {
+        let offline = link.offline.load(.Acquire)
+        let waiting = link.input.len()
+        if !offline && waiting >= overdue {
+            let lost = (waiting / hop - 1) * hop
+            link.input.skip(lost)
+            let _ = link.output.push(lost, { _ => std.f32.NAN })
+        }
+        if !link.input.pop_into(mut raw) {
+            let _ = link.wake.acquire_timeout(1, std.time.millis(20))
+            continue
+        }
+        let started = std.sys.Clock.now()
+        let idle = live.process(raw, link.idle.load(.Relaxed), mut clean)
+        let _ = link.output.push(hop, { i => clean[i] })
+        let micros = if idle { 0 } else { (std.sys.Clock.now() - started) / 1000 }
+        link.micros.store(micros.to_u32(), .Relaxed)
+        late = late * 0.99 + if micros > mode.compute_ms() * 1000 { 1.0 } else { 0.0 }
+        if spare && late > 8.0 && !offline { return true }
+    }
+    false
+}
