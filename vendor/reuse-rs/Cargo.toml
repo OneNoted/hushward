@@ -20,7 +20,7 @@ safetensors = ">=0.7, <0.9"
 package = "burn-core"
 version = "0.22.1"
 default-features = false
-features = ["std", "extension"]
+features = ["extension"]
 optional = true
 
 [dependencies.burn-cubecl]
