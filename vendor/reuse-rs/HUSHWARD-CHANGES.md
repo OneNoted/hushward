@@ -16,6 +16,8 @@ Based on altunenes/re-use-rs 0.4.0, upstream commit
   the optimized path on supported processors.
 - Use Burn's core crate and share `anyhow` with the application. Only the Vulkan
   GPU feature is retained; CPU builds do not depend on Burn or CubeCL.
+- Leave Burn's `std` feature off. It is not needed, and it lists Burn's unused
+  PyTorch, CUDA and other backends in `Cargo.lock`.
 - Optional development profiling: `HUSHWARD_PROFILE=1`. To compare the original
   CPU convolution path: `HUSHWARD_CPU_CONV=1`.
 
