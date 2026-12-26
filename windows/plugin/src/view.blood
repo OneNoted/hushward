@@ -18,26 +18,25 @@ pub struct View {
 }
 
 pub extern service Symbols {
-    @target(os: "windows") @c_symbol("hw_view_query") fn query() -> std.ffi.CFn<fn()>;
-    @target(os: "windows") @c_symbol("hw_view_retain") fn retain() -> std.ffi.CFn<fn()>;
-    @target(os: "windows") @c_symbol("hw_view_release") fn release() -> std.ffi.CFn<fn()>;
-    @target(os: "windows") @c_symbol("hw_view_supported") fn supported() -> std.ffi.CFn<fn()>;
-    @target(os: "windows") @c_symbol("hw_view_attached") fn attached() -> std.ffi.CFn<fn()>;
-    @target(os: "windows") @c_symbol("hw_view_removed") fn removed() -> std.ffi.CFn<fn()>;
-    @target(os: "windows") @c_symbol("hw_view_wheel") fn wheel() -> std.ffi.CFn<fn()>;
-    @target(os: "windows") @c_symbol("hw_view_key_down") fn key_down() -> std.ffi.CFn<fn()>;
-    @target(os: "windows") @c_symbol("hw_view_key_up") fn key_up() -> std.ffi.CFn<fn()>;
-    @target(os: "windows") @c_symbol("hw_view_size") fn size() -> std.ffi.CFn<fn()>;
-    @target(os: "windows") @c_symbol("hw_view_resized") fn resized() -> std.ffi.CFn<fn()>;
-    @target(os: "windows") @c_symbol("hw_view_focus") fn focus() -> std.ffi.CFn<fn()>;
-    @target(os: "windows") @c_symbol("hw_view_set_frame") fn set_frame() -> std.ffi.CFn<fn()>;
-    @target(os: "windows") @c_symbol("hw_view_resizable") fn resizable() -> std.ffi.CFn<fn()>;
-    @target(os: "windows") @c_symbol("hw_view_constrain") fn constrain() -> std.ffi.CFn<fn()>;
+    @target(os: "windows") @c_symbol("hw_view_query") fn query() -> std.ffi.CFn<fn(std.ffi.Ptr<hushward.object.Interface>, std.ffi.Ptr<hushward.vst3.Id>, mut u64) -> i32>;
+    @target(os: "windows") @c_symbol("hw_view_retain") fn retain() -> std.ffi.CFn<fn(std.ffi.Ptr<hushward.object.Interface>) -> u32>;
+    @target(os: "windows") @c_symbol("hw_view_release") fn release() -> std.ffi.CFn<fn(std.ffi.Ptr<hushward.object.Interface>) -> u32>;
+    @target(os: "windows") @c_symbol("hw_view_supported") fn supported() -> std.ffi.CFn<fn(std.ffi.Ptr<hushward.object.Interface>, Option<std.ffi.Ptr<u8>>) -> i32>;
+    @target(os: "windows") @c_symbol("hw_view_attached") fn attached() -> std.ffi.CFn<fn(std.ffi.Ptr<hushward.object.Interface>, Option<std.ffi.Ptr<()>>, Option<std.ffi.Ptr<u8>>) -> i32>;
+    @target(os: "windows") @c_symbol("hw_view_removed") fn removed() -> std.ffi.CFn<fn(std.ffi.Ptr<hushward.object.Interface>) -> i32>;
+    @target(os: "windows") @c_symbol("hw_view_wheel") fn wheel() -> std.ffi.CFn<fn(std.ffi.Ptr<hushward.object.Interface>, f32) -> i32>;
+    @target(os: "windows") @c_symbol("hw_view_key_down") fn key_down() -> std.ffi.CFn<fn(std.ffi.Ptr<hushward.object.Interface>, u16, i16, i16) -> i32>;
+    @target(os: "windows") @c_symbol("hw_view_key_up") fn key_up() -> std.ffi.CFn<fn(std.ffi.Ptr<hushward.object.Interface>, u16, i16, i16) -> i32>;
+    @target(os: "windows") @c_symbol("hw_view_size") fn size() -> std.ffi.CFn<fn(std.ffi.Ptr<hushward.object.Interface>, mut hushward.vst3.Rect) -> i32>;
+    @target(os: "windows") @c_symbol("hw_view_resized") fn resized() -> std.ffi.CFn<fn(std.ffi.Ptr<hushward.object.Interface>, Option<std.ffi.Ptr<hushward.vst3.Rect>>) -> i32>;
+    @target(os: "windows") @c_symbol("hw_view_focus") fn focus() -> std.ffi.CFn<fn(std.ffi.Ptr<hushward.object.Interface>, u8) -> i32>;
+    @target(os: "windows") @c_symbol("hw_view_set_frame") fn set_frame() -> std.ffi.CFn<fn(std.ffi.Ptr<hushward.object.Interface>, Option<std.ffi.Ptr<()>>) -> i32>;
+    @target(os: "windows") @c_symbol("hw_view_resizable") fn resizable() -> std.ffi.CFn<fn(std.ffi.Ptr<hushward.object.Interface>) -> i32>;
+    @target(os: "windows") @c_symbol("hw_view_constrain") fn constrain() -> std.ffi.CFn<fn(std.ffi.Ptr<hushward.object.Interface>, mut hushward.vst3.Rect) -> i32>;
 }
 
 pub extern service Procedure {
-    @target(os: "windows") @c_symbol("hw_view_procedure") fn typed() -> std.ffi.CFn<fn(u64, u32, u64, i64) -> i64>;
-    @target(os: "windows") @c_symbol("hw_view_procedure") fn untyped() -> std.ffi.CFn<fn()>;
+    @target(os: "windows") @c_symbol("hw_view_procedure") fn address() -> std.ffi.CFn<fn(u64, u32, u64, i64) -> i64>;
 }
 
 pub fn create(controller: std.ffi.Ptr<hushward.object.Interface>) -> Option<std.ffi.Ptr<hushward.object.Interface>> needs { std.Unsafe, hushward.object.Memory, hushward.win.Win, Symbols } {
@@ -54,22 +53,22 @@ pub fn create(controller: std.ffi.Ptr<hushward.object.Interface>) -> Option<std.
         known_gaps: Atomic.new(0),
     }
     let .Some(state) = hushward.object.publish(Shared.new(view)) else { return .None }
-    let methods: Vec<std.ffi.CFn<fn()>> = [
-        Symbols.query(),
-        Symbols.retain(),
-        Symbols.release(),
-        Symbols.supported(),
-        Symbols.attached(),
-        Symbols.removed(),
-        Symbols.wheel(),
-        Symbols.key_down(),
-        Symbols.key_up(),
-        Symbols.size(),
-        Symbols.resized(),
-        Symbols.focus(),
-        Symbols.set_frame(),
-        Symbols.resizable(),
-        Symbols.constrain(),
+    let methods: Vec<u64> = [
+        Symbols.query().raw(),
+        Symbols.retain().raw(),
+        Symbols.release().raw(),
+        Symbols.supported().raw(),
+        Symbols.attached().raw(),
+        Symbols.removed().raw(),
+        Symbols.wheel().raw(),
+        Symbols.key_down().raw(),
+        Symbols.key_up().raw(),
+        Symbols.size().raw(),
+        Symbols.resized().raw(),
+        Symbols.focus().raw(),
+        Symbols.set_frame().raw(),
+        Symbols.resizable().raw(),
+        Symbols.constrain().raw(),
     ]
     let .Some(object) = hushward.object.create(state, 0, [methods]) else {
         hushward.object.discard<View>(state)
@@ -91,15 +90,15 @@ priv fn View.controller(view: View) -> std.ffi.Ptr<hushward.object.Interface> ne
 
 @target(os: "windows")
 @c_fn("hw_view_query")
-pub fn query(this: std.ffi.Ptr<hushward.object.Interface>, id: std.ffi.Ptr<hushward.vst3.Id>, mut out: std.ffi.Ptr<hushward.object.Interface>) -> i32 {
+pub fn query(this: std.ffi.Ptr<hushward.object.Interface>, id: std.ffi.Ptr<hushward.vst3.Id>, mut out: u64) -> i32 {
     provide { std.Unsafe } {
         let wanted = id.read()
         if wanted == hushward.vst3.VIEW || wanted == hushward.vst3.UNKNOWN {
             let _ = with(this.read().state, |view| view.references.fetch_add(1, .Relaxed))
-            out = this
+            out = this.raw()
             hushward.vst3.Outcome.Ok.code()
         } else {
-            out = std.ffi.Ptr.null()
+            out = 0
             hushward.vst3.Outcome.NoInterface.code()
         }
     }
@@ -114,16 +113,18 @@ pub fn retain(this: std.ffi.Ptr<hushward.object.Interface>) -> u32 {
 @target(os: "windows")
 @c_fn("hw_view_release")
 pub fn release(this: std.ffi.Ptr<hushward.object.Interface>) -> u32 {
-    provide { std.Unsafe, hushward.object.Memory, hushward.host.Host, hushward.engine.Engine, hushward.win.Win } {
-        let state = this.read().state
-        let (left, controller) = with(state, |view| (view.references.fetch_sub(1, .AcqRel) - 1, view.controller()))
-        if left == 0 {
-            with(state, |view| view.detach())
-            hushward.object.discard<View>(state)
-            hushward.object.Memory.free(this)
-            let _ = hushward.plugin.release(controller)
+    provide { std.Unsafe } {
+        provide { hushward.object.Memory, hushward.host.Host, hushward.engine.Engine, hushward.win.Win } {
+            let state = this.read().state
+            let (left, controller) = with(state, |view| (view.references.fetch_sub(1, .AcqRel) - 1, view.controller()))
+            if left == 0 {
+                with(state, |view| view.detach())
+                hushward.object.discard<View>(state)
+                hushward.object.Memory.free(this)
+                let _ = hushward.plugin.release(controller)
+            }
+            left
         }
-        left
     }
 }
 
@@ -149,7 +150,7 @@ pub fn attached(this: std.ffi.Ptr<hushward.object.Interface>, parent: Option<std
 @target(os: "windows")
 @c_fn("hw_view_removed")
 pub fn removed(this: std.ffi.Ptr<hushward.object.Interface>) -> i32 {
-    provide { std.Unsafe, hushward.host.Host, hushward.win.Win } { with(this.read().state, |view| view.detach()) }
+    provide { std.Unsafe } { provide { hushward.host.Host, hushward.win.Win } { with(this.read().state, |view| view.detach()) } }
     hushward.vst3.Outcome.Ok.code()
 }
 
@@ -219,12 +220,13 @@ pub fn constrain(this: std.ffi.Ptr<hushward.object.Interface>, mut area: hushwar
 priv fn View.attach(view: View, state: u64, parent: u64) -> bool needs { hushward.win.Win, Procedure } {
     if !(std.os.target() is .Windows) { return false }
     if view.window.load(.Relaxed) != 0 { return false }
-    let instance = hushward.win.module_of(Procedure.untyped())
+    let procedure = Procedure.address().raw()
+    let instance = hushward.win.module_of(procedure)
     let name = c"Hushward"
     let class = hushward.win.WindowClass {
         size: std.mem.size_of<hushward.win.WindowClass>().to_u32(),
         style: hushward.win.REDRAW_ON_RESIZE,
-        procedure: Procedure.typed().raw(),
+        procedure,
         instance,
         cursor: hushward.win.Win.load_cursor(0, hushward.win.ARROW),
         name: name.as_ptr(),
@@ -373,14 +375,16 @@ priv fn View.receive(view: View, window: u64, message: hushward.win.Message, x: 
 @target(os: "windows")
 @c_fn("hw_view_procedure")
 pub fn procedure(window: u64, code: u32, wide: u64, long: i64) -> i64 {
-    provide { std.Unsafe, hushward.host.Host, hushward.engine.Engine, hushward.win.Win } {
-        let state = hushward.win.Win.get_data(window, hushward.win.USER_DATA)
-        let message = hushward.win.Message.from_code(code)
-        if state == 0 || message == .Other { return hushward.win.Win.default_procedure(window, code, wide, long) }
-        let dropped = with(state, |view| view.receive(window, message, pointer_at(long, 0) / view.scale, pointer_at(long, 16) / view.scale))
-        if message == .Erase { return 1 }
-        if dropped && message == .Lift { let _ = hushward.win.Win.release_capture() }
-        if message != .Paint { let _ = hushward.win.Win.invalidate(window, .None, 0) }
-        0
+    provide { std.Unsafe } {
+        provide { hushward.host.Host, hushward.engine.Engine, hushward.win.Win } {
+            let state = hushward.win.Win.get_data(window, hushward.win.USER_DATA)
+            let message = hushward.win.Message.from_code(code)
+            if state == 0 || message == .Other { return hushward.win.Win.default_procedure(window, code, wide, long) }
+            let dropped = with(state, |view| view.receive(window, message, pointer_at(long, 0) / view.scale, pointer_at(long, 16) / view.scale))
+            if message == .Erase { return 1 }
+            if dropped && message == .Lift { let _ = hushward.win.Win.release_capture() }
+            if message != .Paint { let _ = hushward.win.Win.invalidate(window, .None, 0) }
+            0
+        }
     }
 }

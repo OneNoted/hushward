@@ -86,11 +86,11 @@ test "a reset forgets the sound from before" {
 }
 
 @budget(max_heap_allocs: 0)
-priv fn process_without_heap(engine: u64, left: std.ffi.MutPtr<f32>, offline: bool) needs { std.Unsafe, Engine } {
+priv fn process_without_heap(engine: u64, left: std.ffi.MutPtr<f32>, offline: bool) needs { std.Unsafe, std.sys.Clock } {
     Engine.process(engine, left, .None, BLOCK, 0.0, offline)
 }
 
-priv fn hammer(current: Atomic<u64>, is_done: Atomic<bool>, offline: bool) -> (u64, bool) needs { std.Unsafe, Samples, Engine } {
+priv fn hammer(current: Atomic<u64>, is_done: Atomic<bool>, offline: bool) -> (u64, bool) needs { std.Unsafe, Samples, std.sys.Clock } {
     let left = Samples.allocate(BLOCK, 4)
     defer Samples.free(left)
     let calls: u64 = 0

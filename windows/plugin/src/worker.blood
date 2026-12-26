@@ -90,47 +90,50 @@ pub linear struct Worker {
     priv link: Shared<Link>
     priv rate: u32
     priv mode: Mode
+    priv paths: hushward.assets.Paths
 }
 
-pub fn Worker.new(move link: Shared<Link>, rate: u32, mode: Mode) -> Worker { Worker { link: move link, rate, mode } }
+pub fn Worker.new(move link: Shared<Link>, rate: u32, mode: Mode) -> Worker needs { std.sys.Env } {
+    Worker { link: move link, rate, mode, paths: hushward.assets.Paths.new() }
+}
 
 pub fn Worker.release(move worker: Worker) {
     let Worker { link, .. } = move worker
     Shared.release(move link)
 }
 
-pub fn Worker.run(move worker: Worker) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, hushward.thread.Threads } {
-    let Worker { link, rate, mode } = move worker
+pub fn Worker.run(move worker: Worker) needs { std.sys.Fs, std.sys.Process, std.sys.Clock, hushward.thread.Priority } {
+    let Worker { link, rate, mode, paths } = move worker
     link.with { l =>
-        if fetch(l) is .Some(bytes) {
-            let _ = hushward.log.write("ready at $rate Hz with blocks of ${l.block}")
+        if fetch(l, paths) is .Some(bytes) {
+            let _ = hushward.log.write(paths.folder, "ready at $rate Hz with blocks of ${l.block}")
             let done: Option<()> = try { work(l, hushward.weights.Weights.parse(bytes)?, rate, mode)? }
-            if done.is_none() { report(l, .Model, "a part of the model is missing or damaged") }
+            if done.is_none() { report(l, paths, .Model, "a part of the model is missing or damaged") }
         }
     }
     Shared.release(move link)
 }
 
-priv fn report(link: Link, fault: hushward.fault.Fault, detail: str) needs { std.sys.Fs, std.sys.Env, std.sys.Clock } {
+priv fn report(link: Link, paths: hushward.assets.Paths, fault: hushward.fault.Fault, detail: str) needs { std.sys.Fs, std.sys.Clock } {
     link.give_up(fault)
-    let _ = hushward.log.write("${fault.describe()}: $detail")
+    let _ = hushward.log.write(paths.folder, "${fault.describe()}: $detail")
 }
 
-priv fn fetch(link: Link) -> Option<Vec<u8>> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } {
+priv fn fetch(link: Link, paths: hushward.assets.Paths) -> Option<Vec<u8>> needs { std.sys.Fs, std.sys.Process, std.sys.Clock } {
     while !link.stop.load(.Acquire) {
-        try { return .Some(hushward.assets.load_model(link.stop)?) } catch {
+        try { return .Some(paths.load_model(link.stop)?) } catch {
             hushward.assets.Error.Stopped => return .None,
-            hushward.assets.Error.NoDownloader { reason } => report(link, .Downloader, reason),
-            hushward.assets.Error.DownloadFailed { exit, reason } => report(link, hushward.fault.Fault.from_curl(exit), reason),
-            hushward.assets.Error.WrongFile { size } => report(link, .File, "got $size bytes"),
-            std.sys.IoError { kind, path } => report(link, .File, "$path: ${kind.message()}"),
+            hushward.assets.Error.NoDownloader { reason } => report(link, paths, .Downloader, reason),
+            hushward.assets.Error.DownloadFailed { exit, reason } => report(link, paths, hushward.fault.Fault.from_curl(exit), reason),
+            hushward.assets.Error.WrongFile { size } => report(link, paths, .File, "got $size bytes"),
+            std.sys.IoError { kind, path } => report(link, paths, .File, "$path: ${kind.message()}"),
         }
         let _ = link.wake.acquire_timeout(1, std.time.seconds(RETRY_SECONDS))
     }
     .None
 }
 
-priv fn work(link: Link, weights: hushward.weights.Weights, rate: u32, mode: Mode) needs { std.sys.Clock, hushward.thread.Threads } fails { hushward.weights.Error } {
+priv fn work(link: Link, weights: hushward.weights.Weights, rate: u32, mode: Mode) needs { std.sys.Clock, hushward.thread.Priority } fails { hushward.weights.Error } {
     let choices = mode.layers()
     let choice: u64 = 0
     hushward.thread.raise_priority()

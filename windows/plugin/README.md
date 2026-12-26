@@ -17,9 +17,12 @@ not allow commercial use.
 You need Windows 10 or 11 and a processor with AVX2 (Intel from 2013, AMD from
 2015).
 
-1. Copy the `Hushward.vst3` folder to `C:\Program Files\Common Files\VST3`.
-2. Restart Wave Link, or rescan plugins in your host.
-3. Add Hushward as the first effect on your microphone. Turn other noise
+1. Download
+   [Hushward-VST3.zip](https://github.com/OneNoted/hushward/releases/latest/download/Hushward-VST3.zip)
+   and unpack it.
+2. Copy the `Hushward.vst3` folder to `C:\Program Files\Common Files\VST3`.
+3. Restart Wave Link, or rescan plugins in your host.
+4. Add Hushward as the first effect on your microphone. Turn other noise
    removers off.
 
 The first start downloads the model (54 MB) from NVIDIA. Until it is ready, your
@@ -49,11 +52,11 @@ happening.
 
 ## Build
 
-You need Linux with `blood` 0.0.19, `clang` and `zig`. Run
+You need Linux with the latest release of Blood, `clang` and `zig`. Run
 `./build-windows.sh`. The plugin lands in `dist/Hushward.vst3`.
 
 ```sh
-blood test
+blood test --release
 blood build hushward.plugin --emit cdylib -o Hushward.so
 ```
 
