@@ -15,7 +15,17 @@ pub enum Error {
     Stopped
 }
 
-pub fn data_folder() -> Option<str> needs { std.sys.Env } {
+pub struct Paths {
+    pub folder: Option<str>
+    priv model: Option<str>
+    priv curl: str
+}
+
+pub fn Paths.new() -> Paths needs { std.sys.Env } {
+    Paths { folder: data_folder(), model: std.sys.Env.var_non_empty("HUSHWARD_REALTIME_MODEL"), curl: curl() }
+}
+
+priv fn data_folder() -> Option<str> needs { std.sys.Env } {
     if std.os.target() is .Windows {
         let .Some(folder) = std.sys.Env.var_non_empty("LOCALAPPDATA") else { return .None }
         return .Some(std.path.join(folder, "hushward"))
@@ -43,8 +53,8 @@ priv fn curl() -> str needs { std.sys.Env } {
     }
 }
 
-priv fn start_download() -> std.sys.IoChild needs { std.sys.Env, std.sys.Process } fails { Error } {
-    let command = std.sys.command(curl())
+priv fn start_download(curl: str) -> std.sys.IoChild needs { std.sys.Process } fails { Error } {
+    let command = std.sys.command(curl)
     for argument in ["--fail", "--silent", "--show-error", "--location", "--proto", "=https", "--connect-timeout", "15", "--speed-limit", "1000", "--speed-time", "30", "--max-time", "600", "--write-out", "", URL] {
         std.sys.arg(mut command, argument)
     }
@@ -54,8 +64,8 @@ priv fn start_download() -> std.sys.IoChild needs { std.sys.Env, std.sys.Process
     }
 }
 
-priv fn download(stop: Atomic<bool>) -> Vec<u8> needs { std.sys.Env, std.sys.Process } fails { Error, std.sys.IoError } {
-    let child = start_download()?
+priv fn download(curl: str, stop: Atomic<bool>) -> Vec<u8> needs { std.sys.Process } fails { Error, std.sys.IoError } {
+    let child = start_download(curl)?
     let bytes = std.bytes.Bytes.with_capacity(SIZE + 1)
     loop {
         if stop.load(.Acquire) {
@@ -99,21 +109,20 @@ priv fn download(stop: Atomic<bool>) -> Vec<u8> needs { std.sys.Env, std.sys.Pro
     model
 }
 
-pub fn load_model(stop: Atomic<bool>) -> Vec<u8> needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock } fails { Error, std.sys.IoError } {
-    if std.sys.Env.var_non_empty("HUSHWARD_REALTIME_MODEL") is .Some(chosen) { return read_verified(chosen)? }
-    let folder = data_folder()
-    if folder is .Some(place) {
+pub fn Paths.load_model(paths: Paths, stop: Atomic<bool>) -> Vec<u8> needs { std.sys.Fs, std.sys.Process, std.sys.Clock } fails { Error, std.sys.IoError } {
+    if paths.model is .Some(chosen) { return read_verified(chosen)? }
+    if paths.folder is .Some(place) {
         let cached: Option<Vec<u8>> = try read_verified(std.path.join(place, FILE))
         if move cached is .Some(bytes) { return move bytes }
     }
-    let bytes = download(stop)?
-    if folder is .Some(place) {
+    let bytes = download(paths.curl, stop)?
+    if paths.folder is .Some(place) {
         try {
             std.sys.Fs.make_dir_all(place)?
             std.sys.Fs.write_atomic(std.path.join(place, FILE), bytes)?
         } catch {
             std.sys.IoError { kind, .. } => {
-                let _ = hushward.log.write("could not save the model: ${kind.message()}")
+                let _ = hushward.log.write(paths.folder, "could not save the model: ${kind.message()}")
             },
         }
     }

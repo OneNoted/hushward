@@ -8,7 +8,7 @@ pub const RESTART: u32 = 3
 @derive(Copy, Eq, Show)
 pub struct Status { pub state: u32 = LOADING, pub fault: hushward.fault.Fault = .None, pub micros: u32 = 0, pub gaps: u32 = 0, pub layers: u32 = 0 }
 
-pub bundle Engine = { hushward.thread.Threads, std.sys.Clock.Live }
+pub bundle Engine = { std.sys.Threads.Live, std.sys.SystemEnv, hushward.thread.Work }
 
 const LARGEST_PIECE: u32 = 2048
 const CLOSE_LIMIT_NS: u64 = 5_000_000_000
@@ -26,14 +26,14 @@ priv linear struct Handle {
     room: Shared<Mutex<Room>>
 }
 
-priv fn Room.close(move room: Room) needs { Engine } {
+priv fn Room.close(move room: Room) {
     let Room { stream, .. } = move room
     stream.close()
 }
 
 priv fn Handle.share(handle: Handle) -> Handle { Handle { link: handle.link.share(), room: handle.room.share() } }
 
-priv fn Handle.release(move handle: Handle) needs { Engine } {
+priv fn Handle.release(move handle: Handle) {
     let Handle { link, room } = move handle
     Shared.release(move link)
     Shared.release_mutex_with(move room) { move last => last.close() }
@@ -51,7 +51,7 @@ priv fn share_now(engine: u64) -> Option<Handle> {
     }
 }
 
-priv fn retire(engine: u64) -> Option<Handle> needs { Engine } {
+priv fn retire(engine: u64) -> Option<Handle> needs { std.sys.Clock } {
     loop {
         match std.hot.try_box_lease<Handle>(engine, KEY) {
             .Claimed { value } => {
@@ -85,7 +85,8 @@ pub fn Engine.open(rate: u32, block: u32, light: bool) -> u64 needs { Engine } {
     }
 }
 
-pub fn Engine.close(engine: u64) needs { Engine } {
+pub fn Engine.close(engine: u64) needs { std.sys.Clock } {
+    if engine == 0 { return }
     let .Some(handle) = retire(engine) else { return }
     handle.link.with { link => link.request_stop() }
     let deadline = std.sys.Clock.now() + CLOSE_LIMIT_NS
@@ -96,25 +97,25 @@ pub fn Engine.close(engine: u64) needs { Engine } {
     handle.release()
 }
 
-priv fn abandon(move handle: Handle) needs { Engine } {
+priv fn abandon(move handle: Handle) {
     if std.hot.try_box_new_shared(move handle) is .Err(refused) { refused.release() }
 }
 
-pub fn Engine.status(engine: u64) -> Status needs { Engine } {
+pub fn Engine.status(engine: u64) -> Status {
     let .Some(handle) = share_now(engine) else { return Status {} }
     let status = handle.link.with { link => link.status() }
     handle.release()
     status
 }
 
-pub fn Engine.process(engine: u64, left: std.ffi.MutPtr<f32>, right: Option<std.ffi.MutPtr<f32>>, frames: u64, strength: f32, offline: bool) needs { std.Unsafe, Engine } {
+pub fn Engine.process(engine: u64, left: std.ffi.MutPtr<f32>, right: Option<std.ffi.MutPtr<f32>>, frames: u64, strength: f32, offline: bool) needs { std.Unsafe, std.sys.Clock } {
     let second: Option<std.ffi.MutPtr<f32>> = if right is .Some(other) && other.raw() != left.raw() { right } else { .None }
     let .Some(handle) = share_now(engine) else { return }
     let _ = handle.room.try_with_mutex { mut room => room.process(left, second, frames, strength.clamp(0.0, 1.0), offline) }
     handle.release()
 }
 
-pub fn Engine.reset(engine: u64) needs { Engine } {
+pub fn Engine.reset(engine: u64) {
     let .Some(handle) = share_now(engine) else { return }
     let _ = handle.room.try_with_mutex { mut room => room.stream.forget() }
     handle.release()
@@ -128,7 +129,7 @@ priv fn write(from: [f32], to: std.ffi.MutPtr<f32>, at: u64) needs { std.Unsafe 
     for i in 0..from.len() { to.write_at(at + i, from[i]) }
 }
 
-priv fn Room.process(mut room: Room, left: std.ffi.MutPtr<f32>, right: Option<std.ffi.MutPtr<f32>>, frames: u64, strength: f32, offline: bool) needs { std.Unsafe, Engine } {
+priv fn Room.process(mut room: Room, left: std.ffi.MutPtr<f32>, right: Option<std.ffi.MutPtr<f32>>, frames: u64, strength: f32, offline: bool) needs { std.Unsafe, std.sys.Clock } {
     let done: u64 = 0
     while done < frames {
         let count = std.num.min(frames - done, room.left.len())

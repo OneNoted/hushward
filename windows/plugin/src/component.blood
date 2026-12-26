@@ -1,43 +1,43 @@
 namespace hushward.plugin
 
 pub extern service ComponentSymbols {
-    @c_symbol("hw_component_query") fn query() -> std.ffi.CFn<fn()>;
-    @c_symbol("hw_component_retain") fn retain() -> std.ffi.CFn<fn()>;
-    @c_symbol("hw_component_release") fn release() -> std.ffi.CFn<fn()>;
-    @c_symbol("hw_component_initialize") fn initialize() -> std.ffi.CFn<fn()>;
-    @c_symbol("hw_component_terminate") fn terminate() -> std.ffi.CFn<fn()>;
-    @c_symbol("hw_component_controller_class") fn controller_class() -> std.ffi.CFn<fn()>;
-    @c_symbol("hw_component_set_io_mode") fn set_io_mode() -> std.ffi.CFn<fn()>;
-    @c_symbol("hw_component_bus_count") fn bus_count() -> std.ffi.CFn<fn()>;
-    @c_symbol("hw_component_bus_info") fn bus_info() -> std.ffi.CFn<fn()>;
-    @c_symbol("hw_component_routing") fn routing() -> std.ffi.CFn<fn()>;
-    @c_symbol("hw_component_activate_bus") fn activate_bus() -> std.ffi.CFn<fn()>;
-    @c_symbol("hw_component_set_active") fn set_active() -> std.ffi.CFn<fn()>;
-    @c_symbol("hw_component_set_state") fn set_state() -> std.ffi.CFn<fn()>;
-    @c_symbol("hw_component_get_state") fn get_state() -> std.ffi.CFn<fn()>;
+    @c_symbol("hw_component_query") fn query() -> std.ffi.CFn<fn(std.ffi.Ptr<hushward.object.Interface>, std.ffi.Ptr<hushward.vst3.Id>, mut u64) -> i32>;
+    @c_symbol("hw_component_retain") fn retain() -> std.ffi.CFn<fn(std.ffi.Ptr<hushward.object.Interface>) -> u32>;
+    @c_symbol("hw_component_release") fn release() -> std.ffi.CFn<fn(std.ffi.Ptr<hushward.object.Interface>) -> u32>;
+    @c_symbol("hw_component_initialize") fn initialize() -> std.ffi.CFn<fn(std.ffi.Ptr<hushward.object.Interface>, Option<std.ffi.Ptr<()>>) -> i32>;
+    @c_symbol("hw_component_terminate") fn terminate() -> std.ffi.CFn<fn(std.ffi.Ptr<hushward.object.Interface>) -> i32>;
+    @c_symbol("hw_component_controller_class") fn controller_class() -> std.ffi.CFn<fn(std.ffi.Ptr<hushward.object.Interface>, Option<std.ffi.MutPtr<hushward.vst3.Id>>) -> i32>;
+    @c_symbol("hw_component_set_io_mode") fn set_io_mode() -> std.ffi.CFn<fn(std.ffi.Ptr<hushward.object.Interface>, i32) -> i32>;
+    @c_symbol("hw_component_bus_count") fn bus_count() -> std.ffi.CFn<fn(std.ffi.Ptr<hushward.object.Interface>, i32, i32) -> i32>;
+    @c_symbol("hw_component_bus_info") fn bus_info() -> std.ffi.CFn<fn(std.ffi.Ptr<hushward.object.Interface>, i32, i32, i32, mut hushward.vst3.BusInfo) -> i32>;
+    @c_symbol("hw_component_routing") fn routing() -> std.ffi.CFn<fn(std.ffi.Ptr<hushward.object.Interface>, Option<std.ffi.Ptr<()>>, Option<std.ffi.Ptr<()>>) -> i32>;
+    @c_symbol("hw_component_activate_bus") fn activate_bus() -> std.ffi.CFn<fn(std.ffi.Ptr<hushward.object.Interface>, i32, i32, i32, u8) -> i32>;
+    @c_symbol("hw_component_set_active") fn set_active() -> std.ffi.CFn<fn(std.ffi.Ptr<hushward.object.Interface>, u8) -> i32>;
+    @c_symbol("hw_component_set_state") fn set_state() -> std.ffi.CFn<fn(std.ffi.Ptr<hushward.object.Interface>, Option<std.ffi.Ptr<hushward.host.Stream>>) -> i32>;
+    @c_symbol("hw_component_get_state") fn get_state() -> std.ffi.CFn<fn(std.ffi.Ptr<hushward.object.Interface>, Option<std.ffi.Ptr<hushward.host.Stream>>) -> i32>;
 }
 
-pub fn component_methods() -> Vec<std.ffi.CFn<fn()>> needs { ComponentSymbols } {
+pub fn component_methods() -> Vec<u64> needs { ComponentSymbols } {
     [
-        ComponentSymbols.query(),
-        ComponentSymbols.retain(),
-        ComponentSymbols.release(),
-        ComponentSymbols.initialize(),
-        ComponentSymbols.terminate(),
-        ComponentSymbols.controller_class(),
-        ComponentSymbols.set_io_mode(),
-        ComponentSymbols.bus_count(),
-        ComponentSymbols.bus_info(),
-        ComponentSymbols.routing(),
-        ComponentSymbols.activate_bus(),
-        ComponentSymbols.set_active(),
-        ComponentSymbols.set_state(),
-        ComponentSymbols.get_state(),
+        ComponentSymbols.query().raw(),
+        ComponentSymbols.retain().raw(),
+        ComponentSymbols.release().raw(),
+        ComponentSymbols.initialize().raw(),
+        ComponentSymbols.terminate().raw(),
+        ComponentSymbols.controller_class().raw(),
+        ComponentSymbols.set_io_mode().raw(),
+        ComponentSymbols.bus_count().raw(),
+        ComponentSymbols.bus_info().raw(),
+        ComponentSymbols.routing().raw(),
+        ComponentSymbols.activate_bus().raw(),
+        ComponentSymbols.set_active().raw(),
+        ComponentSymbols.set_state().raw(),
+        ComponentSymbols.get_state().raw(),
     ]
 }
 
 @c_fn("hw_component_query")
-pub fn component_query(this: std.ffi.Ptr<hushward.object.Interface>, id: std.ffi.Ptr<hushward.vst3.Id>, mut out: std.ffi.Ptr<hushward.object.Interface>) -> i32 {
+pub fn component_query(this: std.ffi.Ptr<hushward.object.Interface>, id: std.ffi.Ptr<hushward.vst3.Id>, mut out: u64) -> i32 {
     provide { std.Unsafe } { query(this, id.read(), mut out).code() }
 }
 
@@ -48,7 +48,7 @@ pub fn component_retain(this: std.ffi.Ptr<hushward.object.Interface>) -> u32 {
 
 @c_fn("hw_component_release")
 pub fn component_release(this: std.ffi.Ptr<hushward.object.Interface>) -> u32 {
-    provide { std.Unsafe, hushward.object.Memory, hushward.host.Host, hushward.engine.Engine } { release(this) }
+    provide { std.Unsafe } { provide { hushward.object.Memory, hushward.host.Host, hushward.engine.Engine } { release(this) } }
 }
 
 @c_fn("hw_component_initialize")
@@ -58,7 +58,7 @@ pub fn component_initialize(this: std.ffi.Ptr<hushward.object.Interface>, contex
 
 @c_fn("hw_component_terminate")
 pub fn component_terminate(this: std.ffi.Ptr<hushward.object.Interface>) -> i32 {
-    provide { std.Unsafe, hushward.host.Host, hushward.engine.Engine } { terminate(this) }
+    provide { std.Unsafe } { provide { hushward.host.Host, hushward.engine.Engine } { terminate(this) } }
 }
 
 @c_fn("hw_component_controller_class")
@@ -111,17 +111,18 @@ pub fn component_activate_bus(this: std.ffi.Ptr<hushward.object.Interface>, medi
 @c_fn("hw_component_set_active")
 pub fn component_set_active(this: std.ffi.Ptr<hushward.object.Interface>, active: u8) -> i32 {
     provide { std.Unsafe, hushward.engine.Engine } {
-        with(this, |plugin| if active != 0 { plugin.start() } else { plugin.stop() })
+        hushward.engine.Engine.close(with(this, |plugin| plugin.take_engine()))
+        if active != 0 { with(this, |plugin| plugin.start()) }
     }
     hushward.vst3.Outcome.Ok.code()
 }
 
 @c_fn("hw_component_set_state")
 pub fn component_set_state(this: std.ffi.Ptr<hushward.object.Interface>, stream: Option<std.ffi.Ptr<hushward.host.Stream>>) -> i32 {
-    provide { std.Unsafe, hushward.host.Host } { with(this, |plugin| plugin.load(stream)).code() }
+    provide { std.Unsafe } { provide { hushward.host.Host } { with(this, |plugin| plugin.load(stream)).code() } }
 }
 
 @c_fn("hw_component_get_state")
 pub fn component_get_state(this: std.ffi.Ptr<hushward.object.Interface>, stream: Option<std.ffi.Ptr<hushward.host.Stream>>) -> i32 {
-    provide { std.Unsafe, hushward.host.Host } { with(this, |plugin| plugin.save(stream)).code() }
+    provide { std.Unsafe } { provide { hushward.host.Host } { with(this, |plugin| plugin.save(stream)).code() } }
 }

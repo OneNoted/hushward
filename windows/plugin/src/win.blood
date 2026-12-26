@@ -71,7 +71,7 @@ pub const BOLD: i32 = 700
 pub const REGULAR: i32 = 400
 
 pub extern service Win {
-    @target(os: "windows") fn find_module(flags: u32, inside: std.ffi.CFn<fn()>, mut module: u64) -> i32 = "GetModuleHandleExA";
+    @target(os: "windows") fn find_module(flags: u32, inside: u64, mut module: u64) -> i32 = "GetModuleHandleExA";
     @target(os: "windows") fn register_class(mut class: WindowClass) -> u16 = "RegisterClassExA";
     @target(os: "windows") fn create_window(extended: u32, class: std.ffi.CStr, title: std.ffi.CStr, style: u32, x: i32, y: i32, width: i32, height: i32, parent: u64, menu: u64, instance: u64, data: u64) -> u64 = "CreateWindowExA";
     @target(os: "windows") fn destroy_window(window: u64) -> i32 = "DestroyWindow";
@@ -99,7 +99,7 @@ pub extern service Win {
     @target(os: "windows") fn draw_text(context: u64, @ptr text: [u8], length: i32, mut area: hushward.vst3.Rect, format: u32) -> i32 = "DrawTextA";
 }
 
-pub fn module_of(inside: std.ffi.CFn<fn()>) -> u64 needs { Win } {
+pub fn module_of(inside: u64) -> u64 needs { Win } {
     if !(std.os.target() is .Windows) { return 0 }
     let module: u64 = 0
     let _ = Win.find_module(FIND_MODULE, inside, mut module)

@@ -20,8 +20,17 @@ priv fn status_of(stream: Stream) -> hushward.engine.Status {
     status
 }
 
+test "a refused worker releases its link and reports the thread fault" {
+    provide { std.sys.Threads.Denied, std.sys.SystemEnv, hushward.thread.Work } {
+        let stream = Stream.open(48000, 512, .Best)
+        assert status_of(stream).fault == .Thread
+        assert stream.link.strong_count() == 1
+        stream.close()
+    }
+}
+
 test "unsupported rates pass audio through delayed" {
-    provide { hushward.thread.Threads, std.sys.Clock.Live } {
+    provide { hushward.engine.Engine } {
         let input = hushward.signal.voice(11025, 0.5)
         let stream = Stream.open(11025, 64, .Best)
         assert status_of(stream).state == hushward.engine.FAILED
@@ -32,7 +41,7 @@ test "unsupported rates pass audio through delayed" {
     }
 }
 
-priv fn check_timing(rate: u32, block: u32, mode: hushward.worker.Mode, before_restart: u64) needs { std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Clock, hushward.thread.Threads } fails { hushward.assets.Error, hushward.weights.Error, std.sys.IoError } {
+priv fn check_timing(rate: u32, block: u32, mode: hushward.worker.Mode, before_restart: u64) needs { hushward.engine.Engine } fails { hushward.assets.Error, hushward.weights.Error, std.sys.IoError } {
     let skipped = before_restart * block.to_u64()
     let whole = hushward.signal.voice(rate, 0.24 + skipped.to_f32() / rate.to_f32())
     let delay = latency(rate, block, mode).to_u64()
@@ -44,7 +53,7 @@ priv fn check_timing(rate: u32, block: u32, mode: hushward.worker.Mode, before_r
     let status = status_of(stream)
     stream.close()
     assert status.state == hushward.engine.READY && status.gaps == 0
-    let bytes = hushward.assets.load_model(Atomic.new(false))?
+    let bytes = hushward.assets.Paths.new().load_model(Atomic.new(false))?
     let live = hushward.live.Live.load(hushward.weights.Weights.parse(bytes)?, mode.layers()[0], rate)?
     let hop = live.hop()
     let clean = Vec.filled(hop, 0.0f32)
@@ -67,27 +76,27 @@ priv fn check_timing(rate: u32, block: u32, mode: hushward.worker.Mode, before_r
 
 @tag("needs-model")
 test "cleaned audio arrives exactly when promised at 48 kHz" {
-    provide { std.sys.Host, hushward.thread.Threads } { check_timing(48000, 512, .Light, 0)? }
+    provide { hushward.engine.Engine } { check_timing(48000, 512, .Light, 0)? }
 }
 
 @tag("needs-model")
 test "cleaned audio arrives exactly when promised in the best mode" {
-    provide { std.sys.Host, hushward.thread.Threads } { check_timing(48000, 480, .Best, 0)? }
+    provide { hushward.engine.Engine } { check_timing(48000, 480, .Best, 0)? }
 }
 
 @tag("needs-model")
 test "cleaned audio arrives exactly when promised at 96 kHz" {
-    provide { std.sys.Host, hushward.thread.Threads } { check_timing(96000, 512, .Light, 0)? }
+    provide { hushward.engine.Engine } { check_timing(96000, 512, .Light, 0)? }
 }
 
 @tag("needs-model")
 test "cleaned audio arrives exactly when promised with uneven blocks" {
-    provide { std.sys.Host, hushward.thread.Threads } { check_timing(44100, 333, .Light, 0)? }
+    provide { hushward.engine.Engine } { check_timing(44100, 333, .Light, 0)? }
 }
 
 @tag("needs-model")
 test "no strength means the dry sound, delayed" {
-    provide { std.sys.Host, hushward.thread.Threads } {
+    provide { hushward.engine.Engine } {
         let input = hushward.signal.voice(48000, 0.24)
         let stream = Stream.open(48000, 512, .Light)
         let out = run(mut stream, input, 512, 0.0)
@@ -100,12 +109,12 @@ test "no strength means the dry sound, delayed" {
 
 @tag("needs-model")
 test "cleaned audio stays in time after a restart" {
-    provide { std.sys.Host, hushward.thread.Threads } { check_timing(48000, 512, .Light, 9)? }
+    provide { hushward.engine.Engine } { check_timing(48000, 512, .Light, 9)? }
 }
 
 @tag("needs-model")
 test "bad samples do not silence what follows" {
-    provide { std.sys.Host, hushward.thread.Threads } {
+    provide { hushward.engine.Engine } {
         let rate: u32 = 48000
         let input = hushward.signal.voice(rate, 0.6)
         let calm = Stream.open(rate, 480, .Light)
@@ -133,7 +142,7 @@ test "bad samples do not silence what follows" {
 
 @tag("needs-model")
 test "a render after a reset matches a fresh one" {
-    provide { std.sys.Host, hushward.thread.Threads } {
+    provide { hushward.engine.Engine } {
         let input = hushward.signal.voice(48000, 0.3)
         let stream = Stream.open(48000, 512, .Light)
         let first = run(mut stream, input, 512, 1.0)

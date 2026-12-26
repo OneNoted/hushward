@@ -3,7 +3,7 @@ namespace hushward.object
 @repr(C)
 @derive(Copy)
 pub struct Interface {
-    pub methods: std.ffi.MutPtr<std.ffi.CFn<fn()>>
+    pub methods: std.ffi.MutPtr<u64>
     pub state: u64
     pub audio: u64
 }
@@ -13,11 +13,11 @@ pub extern service Memory {
     fn free(object: std.ffi.Ptr<Interface>) = "free";
 }
 
-pub fn create(state: u64, audio: u64, tables: [Vec<std.ffi.CFn<fn()>>]) -> Option<std.ffi.Ptr<Interface>> needs { std.Unsafe, Memory } {
+pub fn create(state: u64, audio: u64, tables: [Vec<u64>]) -> Option<std.ffi.Ptr<Interface>> needs { std.Unsafe, Memory } {
     let bytes = tables.len() * std.mem.size_of<Interface>()
-    for table in tables { bytes += table.len() * std.mem.size_of<std.ffi.CFn<fn()>>() }
+    for table in tables { bytes += table.len() * std.mem.size_of<u64>() }
     let object = Memory.allocate(1, bytes)?
-    let methods = std.ffi.MutPtr.from_raw<std.ffi.CFn<fn()>>(object.add(tables.len()).raw())
+    let methods = std.ffi.MutPtr.from_raw<u64>(object.add(tables.len()).raw())
     for i in 0..tables.len() {
         object.write_at(i, Interface { methods, state, audio })
         for method in tables[i] {
@@ -25,7 +25,7 @@ pub fn create(state: u64, audio: u64, tables: [Vec<std.ffi.CFn<fn()>>]) -> Optio
             methods = methods.add(1)
         }
     }
-    .Some(std.ffi.Ptr.from_raw(object.raw()))
+    .Some(std.ffi.Ptr.as_const(object))
 }
 
 pub fn publish<T: Portable + Shareable>(move shared: Shared<T>) -> Option<u64> {

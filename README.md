@@ -4,6 +4,7 @@ Microphone noise suppression for Linux using [NVIDIA NemotronLabs RE-USE](https:
 Written in Rust, with PipeWire for audio and CPU or Vulkan inference. Audio stays on your machine.
 
 On Windows with an NVIDIA GPU, use the separate [Windows version](windows/README.md).
+For Elgato Wave Link and other Windows VST3 hosts, use the [plugin](windows/plugin/README.md).
 
 ## Install
 
