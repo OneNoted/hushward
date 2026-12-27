@@ -16,6 +16,8 @@ hushward setup
 hushward start
 ```
 
+If you built it from source before, run `mise run uninstall` first.
+
 Elsewhere, build it from source. This needs PipeWire and
 [mise](https://mise.jdx.dev/getting-started.html), plus `pw-cat`, `pactl`, `curl` and systemd user services.
 

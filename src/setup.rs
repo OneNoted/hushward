@@ -276,7 +276,8 @@ mod tests {
             ..paths(dir.path())
         };
         write_service(&paths).unwrap();
-        assert!(run(&paths, Settings::default(), None, true).is_err());
+        let error = run(&paths, Settings::default(), None, true).unwrap_err();
+        assert!(error.to_string().contains("home folder"));
         assert!(uninstall(&paths).is_err());
         assert!(paths.service.exists());
         assert!(!paths.binary.exists());
