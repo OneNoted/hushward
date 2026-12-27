@@ -1,0 +1,25 @@
+name: Release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5
+      - run: sudo apt-get update && sudo apt-get install -y pkg-config libwayland-dev libudev-dev libxkbcommon-dev
+      - run: mise run build:portable
+      - run: cargo install --locked cargo-bundle-licenses@5.0.0
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          name="hushward-${GITHUB_REF_NAME#v}-linux-x86_64"
+          mkdir "$name"
+          cp -R target/release/hushward LICENSE licenses packaging/hushward.service "$name"
+          cargo bundle-licenses --format yaml --output "$name/licenses/crates.yml"
+          tar -czf "$name.tar.gz" "$name"
+          gh release download --pattern Hushward-VST3.zip
+          gh release create "$GITHUB_REF_NAME" --generate-notes "$name.tar.gz" Hushward-VST3.zip

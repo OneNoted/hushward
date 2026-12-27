@@ -1,7 +1,10 @@
 use crate::engine::Backend;
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
-use std::{env, fs, path::PathBuf};
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+};
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
@@ -65,6 +68,7 @@ pub struct Paths {
     pub model: PathBuf,
     pub binary: PathBuf,
     pub service: PathBuf,
+    pub packaged: bool,
 }
 
 impl Paths {
@@ -76,19 +80,23 @@ impl Paths {
                 .filter(|p| p.is_absolute())
                 .unwrap_or_else(|| home.join(fallback))
         };
-        Ok(Self::new(
-            xdg("XDG_CONFIG_HOME", ".config"),
-            xdg("XDG_DATA_HOME", ".local/share"),
-            home.join(".local/bin"),
-        ))
+        Ok(Self {
+            packaged: env::current_exe()? == Path::new("/usr/bin/hushward"),
+            ..Self::new(
+                xdg("XDG_CONFIG_HOME", ".config"),
+                xdg("XDG_DATA_HOME", ".local/share"),
+                home.join(".local/bin"),
+            )
+        })
     }
 
-    fn new(config: PathBuf, data: PathBuf, bin: PathBuf) -> Self {
+    pub fn new(config: PathBuf, data: PathBuf, bin: PathBuf) -> Self {
         Self {
             config: config.join("hushward/config.toml"),
             model: data.join("hushward/model.safetensors"),
             binary: bin.join("hushward"),
             service: config.join("systemd/user/hushward.service"),
+            packaged: false,
         }
     }
 

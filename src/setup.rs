@@ -45,6 +45,10 @@ pub fn doctor(paths: &Paths) -> Result<()> {
 }
 
 pub fn run(paths: &Paths, mut settings: Settings, source: Option<String>, yes: bool) -> Result<()> {
+    ensure!(
+        !paths.packaged || !paths.service.exists(),
+        "The copy in your home folder would run instead of this one. Remove it first: ~/.local/bin/hushward uninstall"
+    );
     doctor(paths)?;
     let sources = audio::microphones()?;
     ensure!(
@@ -105,8 +109,10 @@ pub fn run(paths: &Paths, mut settings: Settings, source: Option<String>, yes: b
     settings.source = Some(sources[index].name.clone());
     let model = settings.model.as_deref().unwrap_or(&paths.model);
     assets::fetch(model)?;
-    install_binary(paths)?;
-    write_service(paths)?;
+    if !paths.packaged {
+        install_binary(paths)?;
+        write_service(paths)?;
+    }
     paths.save(&settings)?;
     systemctl(&["daemon-reload"])?;
     println!(
@@ -138,7 +144,11 @@ fn write_service(paths: &Paths) -> Result<()> {
     let parent = paths.service.parent().unwrap();
     fs::create_dir_all(parent)?;
     let mut file = tempfile::NamedTempFile::new_in(parent)?;
-    file.write_all(SERVICE.as_bytes())?;
+    file.write_all(
+        SERVICE
+            .replace("/usr/bin/hushward", "\"%h/.local/bin/hushward\"")
+            .as_bytes(),
+    )?;
     file.as_file().sync_all()?;
     file.persist(&paths.service)?;
     Ok(())
@@ -160,7 +170,7 @@ fn systemctl(args: &[&str]) -> Result<()> {
 
 pub fn control(action: &str, paths: &Paths) -> Result<()> {
     ensure!(
-        paths.service.exists(),
+        paths.packaged || paths.service.exists(),
         "Run `mise run setup` once to install Hushward."
     );
     systemctl(&[action, "hushward"])?;
@@ -225,6 +235,10 @@ pub fn status(paths: &Paths) -> Result<()> {
 }
 
 pub fn uninstall(paths: &Paths) -> Result<()> {
+    ensure!(
+        !paths.packaged,
+        "Hushward was installed as a package. Run `hushward stop`, then remove it with your package manager."
+    );
     if paths.service.exists() {
         systemctl(&["disable", "--now", "hushward"])?;
         fs::remove_file(&paths.service)?;
@@ -235,4 +249,37 @@ pub fn uninstall(paths: &Paths) -> Result<()> {
     }
     println!("Removed the command and service. Your model and settings are kept.");
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn paths(dir: &std::path::Path) -> Paths {
+        Paths::new(dir.join("config"), dir.join("data"), dir.join("bin"))
+    }
+
+    #[test]
+    fn source_installs_run_the_copy_in_the_home_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = paths(dir.path());
+        write_service(&paths).unwrap();
+        let service = fs::read_to_string(&paths.service).unwrap();
+        assert!(service.contains("ExecStart=\"%h/.local/bin/hushward\" live"));
+    }
+
+    #[test]
+    fn packages_leave_the_home_folder_alone() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths {
+            packaged: true,
+            ..paths(dir.path())
+        };
+        write_service(&paths).unwrap();
+        let error = run(&paths, Settings::default(), None, true).unwrap_err();
+        assert!(error.to_string().contains("home folder"));
+        assert!(uninstall(&paths).is_err());
+        assert!(paths.service.exists());
+        assert!(!paths.binary.exists());
+    }
 }

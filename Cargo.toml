@@ -1,6 +1,6 @@
 [package]
 name = "hushward"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
 description = "A local ward against noise, powered by NVIDIA NemotronLabs RE-USE"
 license = "MIT"

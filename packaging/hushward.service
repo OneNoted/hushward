@@ -5,7 +5,7 @@ Requires=pipewire.service pipewire-pulse.service
 
 [Service]
 Type=simple
-ExecStart="%h/.local/bin/hushward" live --make-default
+ExecStart=/usr/bin/hushward live --make-default
 TimeoutStopSec=10
 
 [Install]
