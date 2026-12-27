@@ -8,8 +8,16 @@ For Elgato Wave Link and other Windows VST3 hosts, use the [plugin](windows/plug
 
 ## Install
 
-Requires Linux, PipeWire and [mise](https://mise.jdx.dev/getting-started.html),
-plus `pw-cat`, `pactl`, `curl` and systemd user services.
+On Arch and Omarchy:
+
+```sh
+yay -S hushward-bin
+hushward setup
+hushward start
+```
+
+Elsewhere, build it from source. This needs PipeWire and
+[mise](https://mise.jdx.dev/getting-started.html), plus `pw-cat`, `pactl`, `curl` and systemd user services.
 
 ```sh
 git clone https://github.com/OneNoted/hushward.git
@@ -28,18 +36,20 @@ Select **Hushward** in your call app if it doesn't follow the system default.
 ## Use
 
 ```sh
-mise run status
-mise run stop
-mise run start
+hushward status
+hushward stop
+hushward start
 ```
 
-Stopping restores your previous microphone. Run `mise run setup` to change inputs,
-`mise run doctor` to troubleshoot, or `mise run uninstall` to remove Hushward.
+Stopping restores your previous microphone. Run `hushward setup` to change inputs,
+`hushward doctor` to troubleshoot, or `systemctl --user enable hushward` to start it
+at every login. If you built from source, `mise run status` and so on work too, and
+`mise run uninstall` removes Hushward.
 
 To clean a recording:
 
 ```sh
-mise run enhance -- noisy.wav clean.wav
+hushward clean noisy.wav clean.wav
 ```
 
 ## Quality and delay
